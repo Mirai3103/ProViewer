@@ -76,6 +76,13 @@ sealed interface WebtoonCommand {
     data class ToPage(val page: Int) : WebtoonCommand
 }
 
+/**
+ * A saved reading position still to be honoured by the session: [fraction] of the way down [page].
+ * Re-applied on every layout rebuild while [page]'s height is an estimate (the real height
+ * changes where the fraction points), so the restored position survives the size probes landing.
+ */
+data class WebtoonRestore(val page: Int, val fraction: Float)
+
 /** Test semantics: the viewport's settled scroll offset (1x content px). */
 val WebtoonScrollYKey = SemanticsPropertyKey<Double>("WebtoonScrollY")
 
@@ -139,6 +146,14 @@ class WebtoonSession(
 
     /** The horizontal pan in screen px while zoomed (0 at 1x). */
     var panX: Float by mutableFloatStateOf(0f)
+
+    /**
+     * The restore of a saved position that has not been settled yet, or null. Set by the
+     * ViewModel at creation when the restored page's height is still an estimate; the viewport
+     * re-applies it on rebuilds and clears it once the height is real, or on the first gesture or
+     * command (anything the reader does by itself supersedes the saved position).
+     */
+    var pendingRestore: WebtoonRestore? = null
 
     /** Bumped when budget bytes were released outside a scroll change: forces a tile retry. */
     var refreshTick: Int by mutableIntStateOf(0)
@@ -348,11 +363,13 @@ fun WebtoonViewport(
             override val maxScroll: Double get() = session.layout.maxScroll(session.zoom)
 
             override suspend fun scrollBy(dy: Float) = withContext(scope.coroutineContext) {
+                session.pendingRestore = null
                 session.scrollY = (session.scrollY + dy)
                     .coerceIn(0.0, session.layout.maxScroll(session.zoom))
             }
 
             override suspend fun fling(velocityY: Float) = withContext(scope.coroutineContext) {
+                session.pendingRestore = null
                 startFling(velocityY)
                 val job = animJob.value
                 if (job != null) {
@@ -367,6 +384,7 @@ fun WebtoonViewport(
 
             override suspend fun zoomTo(factor: Float, focal: Offset, animate: Boolean) {
                 withContext(scope.coroutineContext) {
+                    session.pendingRestore = null
                     startZoomTo(factor, focal, animate)
                     // An animated zoom suspends until it has finished, like a fling.
                     animJob.value?.join()
@@ -410,6 +428,13 @@ fun WebtoonViewport(
                         }
                         session.scrollY = newLayout.yOf(rescaled)
                             .coerceIn(0.0, newLayout.maxScroll(session.zoom))
+                        // A saved position wins over the anchor while its page's height is an
+                        // estimate; once the real height is in, this is the last time it applies.
+                        session.pendingRestore?.let { restore ->
+                            session.scrollY = newLayout.yOf(restore.page, restore.fraction)
+                                .coerceIn(0.0, newLayout.maxScroll(session.zoom))
+                            if (!newLayout.isEstimated(restore.page)) session.pendingRestore = null
+                        }
                     }
                 }
         }
@@ -500,12 +525,21 @@ fun WebtoonViewport(
                         wantedTiles(session.layout, view, settledLevel, forwardState.value),
                         evictNotWanted = true,
                     )
+                    // The settled position, for the reading-position recorder. While a restore is
+                    // pending the position is the saved one, not something the reader reached.
+                    if (session.pendingRestore == null) {
+                        val layout = session.layout
+                        val (page, fraction) = layout.fractionAt(view.scrollY)
+                        val atEnd = view.scrollY >= layout.maxScroll(session.zoom) - 1.0
+                        vm.onWebtoonSettled(page, fraction, atEnd)
+                    }
                 }
         }
 
         // The reader's page turns (taps, volume keys, slider) as scroll commands.
         launch {
             vm.webtoonCommands.collect { command ->
+                session.pendingRestore = null
                 when (command) {
                     is WebtoonCommand.Page -> {
                         val h = size.height
@@ -550,6 +584,7 @@ fun WebtoonViewport(
             .pointerInput(session) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
+                    session.pendingRestore = null
                     cancelAnim()
                     val tracker = VelocityTracker()
                     tracker.addPosition(down.uptimeMillis, down.position)

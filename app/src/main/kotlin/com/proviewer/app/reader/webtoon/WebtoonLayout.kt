@@ -160,6 +160,26 @@ class WebtoonLayout private constructor(
     fun yOf(anchor: Anchor): Double = tops[anchor.page.coerceIn(0, count)] + anchor.offsetPx
 
     /**
+     * The content Y of the point [fraction] of the way down [page] (`top + fraction * height`).
+     * The fraction is relative to the page's laid-out height, so it survives a rotation (which
+     * scales every height by the same factor) and is what a saved reading position stores.
+     */
+    fun yOf(page: Int, fraction: Float): Double =
+        top(page) + fraction.toDouble() * height(page)
+
+    /**
+     * The page at content Y [y] and the offset below its top as a fraction of its height, in
+     * `[0, 1)` (a Y at or past the very end stays on the last page just below 1). The inverse of
+     * [yOf]: `yOf(page, fraction) == y` up to Float precision.
+     */
+    fun fractionAt(y: Double): Pair<Int, Float> {
+        val page = pageAt(y)
+        if (count == 0) return page to 0f
+        val raw = ((y - tops[page]) / heights[page]).toFloat()
+        return page to raw.coerceIn(0f, Math.nextDown(1f))
+    }
+
+    /**
      * The pages intersecting the viewport `[y0, y1]` in content pixels at 1x. A page that only
      * touches the range's edge with zero overlap (it ends exactly at `y0`, or starts exactly at
      * `y1`) is not visible; `y1 <= y0` or a range outside the content gives an empty range.

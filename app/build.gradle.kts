@@ -1,6 +1,7 @@
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.ksp)
 }
 
 val repoRoot = rootProject.projectDir
@@ -44,7 +45,10 @@ tasks.named("preBuild") { dependsOn(genBindings, buildCore) }
 
 android {
     namespace = "com.proviewer.app"
-    compileSdk = 37
+    // Compose 1.13 (BOM 2026.11.01) requires compiling against API 37.1.
+    compileSdk {
+        version = release(37) { minorApiLevel = 1 }
+    }
 
     defaultConfig {
         // PLACEHOLDER: permanent once uploaded to Play. Owner must confirm before first upload.
@@ -97,6 +101,14 @@ android {
     sourceSets.getByName("release") {
         kotlin.directories.add(nobenchKotlinDir.asFile.absolutePath)
     }
+    // Exported Room schemas are packaged as androidTest assets for MigrationTestHelper.
+    sourceSets.getByName("androidTest") {
+        assets.directories.add("$projectDir/schemas")
+    }
+}
+
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
 }
 
 dependencies {
@@ -110,12 +122,22 @@ dependencies {
     implementation(libs.telephoto.zoomable)
     // uniffi's Kotlin runtime. @aar so the Android-specific libjnidispatch.so is packaged.
     implementation("${libs.jna.get()}@aar")
+    // Library persistence (Phase 4a).
+    implementation(libs.androidx.room.runtime)
+    implementation(libs.androidx.room.ktx)
+    ksp(libs.androidx.room.compiler)
+    // room-migration (MigrationTestHelper in androidTest) needs kotlinx-serialization 1.8+, but
+    // lifecycle 2.11 resolves 1.7.3 and the test APK reuses the app's copy at runtime. Pinned for
+    // every variant so debug, release and benchmark all run the same library.
+    implementation(libs.kotlinx.serialization.core)
 
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.junit)
+    androidTestImplementation(libs.androidx.room.testing)
+    androidTestImplementation(libs.kotlinx.coroutines.test)
     // Espresso < 3.7 crashes on Android 16 / API 37 (InputManager.getInstance removed).
     androidTestImplementation(libs.androidx.test.espresso.core)
     debugImplementation(libs.androidx.compose.ui.test.manifest)

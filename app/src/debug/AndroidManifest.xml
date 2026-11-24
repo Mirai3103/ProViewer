@@ -13,6 +13,20 @@
             android:exported="true"
             android:grantUriPermissions="true" />
 
+        <!-- Fixture folder tree for the library tests: a read-only DocumentsProvider, so the SAF
+             lister and scanner run against a real tree URI. Same process reasoning as above. The
+             app querying its own provider passes the MANAGE_DOCUMENTS check (same UID). -->
+        <provider
+            android:name="com.proviewer.app.TestTreeProvider"
+            android:authorities="com.proviewer.app.test.tree"
+            android:exported="true"
+            android:grantUriPermissions="true"
+            android:permission="android.permission.MANAGE_DOCUMENTS">
+            <intent-filter>
+                <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
+            </intent-filter>
+        </provider>
+
         <!-- Shares benchmark result JSONs (Task 10's "Share JSON"): ACTION_SEND of files under
              filesDir/bench, exported=false so only the app's own grants reach them. -->
         <provider

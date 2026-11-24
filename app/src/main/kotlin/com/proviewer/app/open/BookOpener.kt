@@ -39,12 +39,19 @@ class BookOpener(private val context: Context, private val engine: Engine) {
      * prompt cancellation guarantee: a cancel that lands after the block produced [OpenResult.Opened]
      * makes it throw and drop the value, so the opened book is tracked and closed on that path
      * instead of being orphaned (fd, registry handle and copied file).
+     *
+     * [persistGrant] asks the provider to keep read access to [uri] across restarts (loose files
+     * the user picked); library chapters pass false because their tree grant already covers them.
      */
-    suspend fun open(uri: Uri, onCopyProgress: (copied: Long, total: Long?) -> Unit): OpenResult {
+    suspend fun open(
+        uri: Uri,
+        persistGrant: Boolean = true,
+        onCopyProgress: (copied: Long, total: Long?) -> Unit,
+    ): OpenResult {
         var produced: NativeBook? = null
         try {
             return withContext(Dispatchers.IO) {
-                val result = openOnIo(uri, onCopyProgress)
+                val result = openOnIo(uri, persistGrant, onCopyProgress)
                 if (result is OpenResult.Opened) produced = result.book
                 result
             }
@@ -55,16 +62,16 @@ class BookOpener(private val context: Context, private val engine: Engine) {
     }
 
     /** The open itself, on the IO dispatcher. Must not suspend after producing its result. */
-    private suspend fun openOnIo(uri: Uri, onCopyProgress: (Long, Long?) -> Unit): OpenResult {
+    private suspend fun openOnIo(uri: Uri, persistGrant: Boolean, onCopyProgress: (Long, Long?) -> Unit): OpenResult {
         val meta = metaOf(uri)
 
         // A file:// URI names a local path; the engine opens it by path directly.
-        if (uri.scheme == "file") return openByPath(uri, meta.title)
+        if (uri.scheme == "file") return openByPath(uri, meta.title, persistGrant)
 
-        val opened = tryOpenFd(uri, meta.title)
+        val opened = tryOpenFd(uri, meta.title, persistGrant)
         if (opened != null) return opened
 
-        return copyToCacheAndOpen(uri, meta, onCopyProgress)
+        return copyToCacheAndOpen(uri, meta, persistGrant, onCopyProgress)
     }
 
     /**
@@ -73,7 +80,7 @@ class BookOpener(private val context: Context, private val engine: Engine) {
      * Has no suspension point, so a cancellation can never land between `detachFd` and `openFd`
      * and orphan the raw fd.
      */
-    private fun tryOpenFd(uri: Uri, title: String): OpenResult? {
+    private fun tryOpenFd(uri: Uri, title: String, persistGrant: Boolean): OpenResult? {
         val pfd = try {
             context.contentResolver.openFileDescriptor(uri, "r")
         } catch (e: Exception) {
@@ -95,7 +102,7 @@ class BookOpener(private val context: Context, private val engine: Engine) {
         }
 
         return try {
-            takePersistablePermission(uri)
+            if (persistGrant) takePersistablePermission(uri)
             OpenResult.Opened(NativeBook(book, copiedFile = null), title)
         } catch (e: Exception) {
             // NativeBook's constructor already released the book (and its fd) if it threw.
@@ -103,11 +110,11 @@ class BookOpener(private val context: Context, private val engine: Engine) {
         }
     }
 
-    private fun openByPath(uri: Uri, title: String): OpenResult {
+    private fun openByPath(uri: Uri, title: String, persistGrant: Boolean): OpenResult {
         val path = uri.path ?: return OpenResult.Failed("no path for $uri")
         return try {
             val book = engine.openPath(path)
-            takePersistablePermission(uri)
+            if (persistGrant) takePersistablePermission(uri)
             OpenResult.Opened(NativeBook(book, copiedFile = null), title)
         } catch (e: EngineException) {
             OpenResult.Failed(reasonOf(e))
@@ -119,6 +126,7 @@ class BookOpener(private val context: Context, private val engine: Engine) {
     private suspend fun copyToCacheAndOpen(
         uri: Uri,
         meta: UriMeta,
+        persistGrant: Boolean,
         onCopyProgress: (Long, Long?) -> Unit,
     ): OpenResult {
         val dir = File(context.cacheDir, "opened").apply { mkdirs() }
@@ -160,7 +168,7 @@ class BookOpener(private val context: Context, private val engine: Engine) {
                 input = null
 
                 val book = engine.openPath(dest.absolutePath)
-                takePersistablePermission(uri)
+                if (persistGrant) takePersistablePermission(uri)
                 // NativeBook releases the book itself if its constructor throws; the copy is then
                 // deleted by the finally below.
                 val opened = NativeBook(book, dest)

@@ -18,6 +18,7 @@ import com.proviewer.app.open.BookOpener
 import com.proviewer.app.open.OpenResult
 import com.proviewer.app.reader.webtoon.WebtoonCommand
 import com.proviewer.app.reader.webtoon.WebtoonLayout
+import com.proviewer.app.reader.webtoon.WebtoonRestore
 import com.proviewer.app.reader.webtoon.WebtoonSession
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -25,7 +26,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 /**
  * The reader's UI state. [page], [direction] and [fitMode] live here so they survive rotation.
@@ -129,6 +132,26 @@ class ReaderViewModel : ViewModel() {
     /** The strip detection of the current [attach]; cancelled by [releaseResources]. */
     private var detectJob: Job? = null
 
+    /** The paged-layout position recorder of the current [attach]; cancelled by [releaseResources]. */
+    private var recordJob: Job? = null
+
+    /** The chapter key and sink positions are reported to; both null when nothing is recorded. */
+    private var progressKey: String? = null
+    private var progressSink: ProgressSink? = null
+
+    /**
+     * The saved Webtoon offset (fraction of [startPage]'s height) still to be applied when the
+     * Webtoon session is created, or null. Dropped once applied and when the reader moves to
+     * another page first.
+     */
+    private var restoreFraction: Float? = null
+
+    /** The (clamped) page the current [attach] opened at. */
+    private var startPage = 0
+
+    /** The last Webtoon position reported (or the start position), to skip unchanged settles. */
+    private var lastWebtoon: WebtoonReport? = null
+
     private var viewW = 0
     private var viewH = 0
 
@@ -154,20 +177,34 @@ class ReaderViewModel : ViewModel() {
     var openedPending: Boolean by mutableStateOf(false)
         private set
 
+    /** The URI of the latest [open] call (the book behind [openedPending]); the host's route key. */
+    var openUri: String? = null
+        private set
+
     private var openJob: Job? = null
 
     /**
-     * Opens [uri] through [opener] (which must hold the application context, never an Activity)
-     * and attaches it on success. A newer [open] or [cancelOpen] cancels the one in flight; the
-     * opener closes a book whose open completed just as it was cancelled.
+     * Opens [uri] through [opener] (which must hold the application context, never an Activity),
+     * starts reading at the position [positionFor] resolves for the book's page count (it may
+     * suspend, e.g. a database read) and attaches it on success; positions are then reported to
+     * [sink] under [progressKey]. A newer [open] or [cancelOpen] cancels the one in flight; a book
+     * whose open completed just as it was cancelled is closed.
      */
-    fun open(opener: BookOpener, uri: Uri) {
+    fun open(
+        opener: BookOpener,
+        uri: Uri,
+        progressKey: String,
+        persistGrant: Boolean,
+        positionFor: suspend (pageCount: Int) -> StartPosition,
+        sink: ProgressSink,
+    ) {
         openJob?.cancel()
+        openUri = uri.toString()
         openError = null
         copyProgress = null
         openJob = viewModelScope.launch {
             val result = try {
-                opener.open(uri) { copied, total ->
+                opener.open(uri, persistGrant) { copied, total ->
                     copyProgress = if (total != null && total > 0) copied.toFloat() / total else null
                 }
             } catch (e: CancellationException) {
@@ -177,10 +214,19 @@ class ReaderViewModel : ViewModel() {
             } finally {
                 copyProgress = null
             }
-            // No suspension between the open returning and attach: the book cannot be dropped.
             when (result) {
                 is OpenResult.Opened -> {
-                    attach(result)
+                    val start = try {
+                        positionFor(result.book.pageCount)
+                    } catch (e: CancellationException) {
+                        CoroutineScope(Dispatchers.IO).launch { result.book.closeAsync() }
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(TAG, "start position lookup failed", e)
+                        StartPosition.Start
+                    }
+                    // No suspension between the position and attach: the book cannot be dropped.
+                    attach(result, start = start, progressKey = progressKey, sink = sink)
                     openedPending = true
                 }
                 is OpenResult.Failed -> openError = result.reason
@@ -188,10 +234,31 @@ class ReaderViewModel : ViewModel() {
         }
     }
 
+    /**
+     * Whether a host showing [uri] must start its open: nothing is attached, and no open of
+     * [uri] is running or has failed (a failure stays shown until [dismiss]).
+     */
+    fun needsOpen(uri: String): Boolean =
+        state == null && !(openUri == uri && (openJob?.isActive == true || openError != null))
+
+    /** Forgets the last open failure (the user started something else). */
+    fun clearOpenError() {
+        openError = null
+    }
+
     /** Cancels the open in flight, if any (a partial copy is deleted by the opener). */
     fun cancelOpen() {
         openJob?.cancel()
         openJob = null
+    }
+
+    /** Leaves the reader screen for good: cancels an open, releases the book, forgets any failure. */
+    fun dismiss() {
+        cancelOpen()
+        release()
+        openedPending = false
+        openError = null
+        copyProgress = null
     }
 
     /** Acknowledges [openedPending]; returns whether there was an unshown opened book. */
@@ -201,9 +268,27 @@ class ReaderViewModel : ViewModel() {
         return pending
     }
 
-    fun attach(opened: OpenResult.Opened, strategy: UploadStrategy = UploadStrategy.Hardware) {
+    /**
+     * Attaches [opened] and starts reading at [start] (the saved position; its page is clamped into
+     * the book). While [progressKey] and [sink] are both set, the reading position is reported to
+     * [sink] under that key: on every page change in the paged layouts and when a Webtoon scroll
+     * settles ([onWebtoonSettled]). With either null nothing is recorded.
+     */
+    fun attach(
+        opened: OpenResult.Opened,
+        strategy: UploadStrategy = UploadStrategy.Hardware,
+        start: StartPosition = StartPosition.Start,
+        progressKey: String? = null,
+        sink: ProgressSink? = null,
+    ) {
         releaseResources()
         val book = opened.book
+        val clampedStart = start.page.coerceIn(0, (book.pageCount - 1).coerceAtLeast(0))
+        this.progressKey = progressKey
+        this.progressSink = sink
+        startPage = clampedStart
+        restoreFraction = if (clampedStart == start.page) start.webtoonFraction else null
+        lastWebtoon = WebtoonReport(clampedStart, restoreFraction ?: 0f, atEnd = false)
         val renderer = PageRenderer(book, strategy)
         // Bytes freed outside the window (detail images, tiles) must let budget-skipped window
         // targets and tile renders retry: every release pokes both update paths.
@@ -224,7 +309,7 @@ class ReaderViewModel : ViewModel() {
         sizes.start()
         state = ReaderState(
             title = opened.title,
-            page = 0,
+            page = clampedStart,
             count = book.pageCount,
             direction = Direction.Ltr,
             fitMode = FitMode.Screen,
@@ -264,6 +349,63 @@ class ReaderViewModel : ViewModel() {
         state = s.copy(layout = resolvedLayout(s.layoutChoice), detecting = false)
         recomputeUnits()
         scheduleWindowUpdate()
+        startRecordingPagedPositions()
+    }
+
+    /**
+     * Reports the position of the paged layouts to the sink: one report per settled change of the
+     * book page (or of whether the last unit is shown), started once the detection has chosen the
+     * layout. Webtoon positions are reported by [onWebtoonSettled] instead. The first value is
+     * skipped when it is just the position the reader opened at (opening must not count as
+     * reading), unless it already shows the last unit.
+     */
+    private fun startRecordingPagedPositions() {
+        val key = progressKey ?: return
+        val sink = progressSink ?: return
+        recordJob?.cancel()
+        recordJob = viewModelScope.launch {
+            var first = true
+            snapshotFlow {
+                state?.takeIf { it.layout != Layout.Webtoon }
+                    ?.let { it.page to (it.unit == units.lastIndex) }
+            }.distinctUntilChanged().collect { position ->
+                val isFirst = first
+                first = false
+                val (page, reachedEnd) = position ?: return@collect
+                if (isFirst && page == startPage && !reachedEnd) return@collect
+                val s = state ?: return@collect
+                // A finished chapter is saved at its last page (so it reopens at page 1), even
+                // when the last unit is a spread that starts earlier.
+                val saved = if (reachedEnd) (s.count - 1).coerceAtLeast(0) else page
+                sink.record(ProgressUpdate(key, s.title, saved, s.count, null, reachedEnd))
+            }
+        }
+    }
+
+    /**
+     * Called by the Webtoon viewport once its scroll has been still for the settle delay: [page]
+     * and [fraction] (of the page's laid-out height) are the position at the viewport's top and
+     * [atEnd] says the bottom of the column is shown. Reports it to the sink unless it equals the
+     * last reported one (or the opening position). A no-op without a progress key and sink.
+     */
+    fun onWebtoonSettled(page: Int, fraction: Float, atEnd: Boolean) {
+        val key = progressKey ?: return
+        val sink = progressSink ?: return
+        val s = state ?: return
+        val last = lastWebtoon
+        if (last != null && last.page == page && last.atEnd == atEnd &&
+            abs(last.fraction - fraction) < FRACTION_EPSILON
+        ) {
+            return
+        }
+        lastWebtoon = WebtoonReport(page, fraction, atEnd)
+        // At the bottom of the column the chapter is finished: saved at its last page without an
+        // offset (so it reopens at page 1), whichever page happens to be at the viewport's top.
+        if (atEnd) {
+            sink.record(ProgressUpdate(key, s.title, (s.count - 1).coerceAtLeast(0), s.count, null, true))
+        } else {
+            sink.record(ProgressUpdate(key, s.title, page, s.count, fraction, false))
+        }
     }
 
     /**
@@ -279,6 +421,7 @@ class ReaderViewModel : ViewModel() {
         val unit = unitIndexOf(units, clamped).coerceAtLeast(0)
         if (clamped == s.page && unit == s.unit) return
         if (unit != s.unit) movingForward = unit > s.unit
+        dropRestore()
         state = s.copy(page = clamped, unit = unit)
         scheduleWindowUpdate()
     }
@@ -297,8 +440,14 @@ class ReaderViewModel : ViewModel() {
         val target = units.getOrNull(unit) ?: return
         if (unit == s.unit) return
         movingForward = unit > s.unit
+        dropRestore()
         state = s.copy(unit = unit, page = target.parts.first().page)
         scheduleWindowUpdate()
+    }
+
+    /** The reader moved on by itself: the saved Webtoon offset no longer belongs to the page. */
+    private fun dropRestore() {
+        restoreFraction = null
     }
 
     /**
@@ -333,6 +482,7 @@ class ReaderViewModel : ViewModel() {
         val target = s.unit + delta
         val targetUnit = units.getOrNull(target) ?: return
         movingForward = delta > 0
+        dropRestore()
         state = s.copy(unit = target, page = targetUnit.parts.first().page)
         scheduleWindowUpdate()
     }
@@ -554,8 +704,18 @@ class ReaderViewModel : ViewModel() {
                 val sizeOf = pageSizeLookup()
                 val layout = WebtoonLayout.build(s.count, w, h, sizeOf) { p -> sizes?.failed(p) == true }
                 val session = WebtoonSession(viewModelScope, layout, webtoonTileSource ?: renderer!!, budget!!)
-                // Switching layouts keeps the book page: the column opens at that page's top.
-                session.scrollY = layout.top(s.page).coerceIn(0.0, layout.maxScroll(1f))
+                // Switching layouts keeps the book page: the column opens at that page's top, or
+                // at the saved offset within it when this is the restore of a saved position. The
+                // page's height may still be an estimate: the session re-applies the restore on
+                // every layout rebuild until the real height is known or the reader moves.
+                val fraction = restoreFraction?.takeIf { startPage == s.page }
+                restoreFraction = null
+                if (fraction != null) {
+                    session.scrollY = layout.yOf(s.page, fraction).coerceIn(0.0, layout.maxScroll(1f))
+                    if (layout.isEstimated(s.page)) session.pendingRestore = WebtoonRestore(s.page, fraction)
+                } else {
+                    session.scrollY = layout.top(s.page).coerceIn(0.0, layout.maxScroll(1f))
+                }
                 webtoon = session
                 // The pager's window is closed while the session owns the tiles (its bytes return).
                 val win = window
@@ -586,6 +746,12 @@ class ReaderViewModel : ViewModel() {
     private fun releaseResources() {
         detectJob?.cancel()
         detectJob = null
+        recordJob?.cancel()
+        recordJob = null
+        progressKey = null
+        progressSink = null
+        restoreFraction = null
+        lastWebtoon = null
         isStrip = null
         sizesJob?.cancel()
         sizesJob = null
@@ -605,6 +771,12 @@ class ReaderViewModel : ViewModel() {
         }
     }
 }
+
+/** A reported Webtoon position, kept to skip a settle that changed nothing. */
+private data class WebtoonReport(val page: Int, val fraction: Float, val atEnd: Boolean)
+
+/** Fractions closer than this (a fraction of a pixel on any realistic page) are the same position. */
+private const val FRACTION_EPSILON = 1e-4f
 
 /** Units kept rendered ahead of / behind the current one. */
 private const val WINDOW_AHEAD = 3

@@ -248,6 +248,8 @@ class WebtoonTest {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             setDataAndType(Uri.fromFile(file), "application/zip")
         }
+        // Saved positions are keyed by URI: do not restore one left by an earlier test.
+        runBlocking { (context.applicationContext as ProViewerApp).libraryDb.clearAllTables() }
         val scenario = ActivityScenario.launch<MainActivity>(intent)
         val holder = arrayOfNulls<ReaderViewModel>(1)
         scenario.onActivity { holder[0] = it.readerViewModel }

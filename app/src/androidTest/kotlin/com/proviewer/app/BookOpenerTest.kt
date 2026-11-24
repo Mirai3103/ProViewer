@@ -135,8 +135,11 @@ class BookOpenerTest {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             setDataAndType(target, "application/zip")
         }
+        runBlocking { (context.applicationContext as ProViewerApp).libraryDb.clearAllTables() }
         ActivityScenario.launch<MainActivity>(intent).use {
-            composeRule.waitForIdle()
+            composeRule.waitUntil(30_000) {
+                composeRule.onAllNodes(androidx.compose.ui.test.hasTestTag("reader-root")).fetchSemanticsNodes().isNotEmpty()
+            }
             composeRule.onNodeWithTag("reader-root").assertExists()
         }
     }

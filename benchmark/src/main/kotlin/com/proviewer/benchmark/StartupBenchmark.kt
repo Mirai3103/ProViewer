@@ -7,14 +7,13 @@ import androidx.benchmark.macro.StartupTimingMetric
 import androidx.benchmark.macro.junit4.MacrobenchmarkRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.uiautomator.By
-import androidx.test.uiautomator.Until
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
  * Cold-start benchmark of the minified `benchmark` build. Also the guard against R8 stripping
- * uniffi/JNA: the engine version text must be on screen after launch (plan Review Focus 2).
+ * uniffi/JNA: the Library (or First run) screen must be on screen after launch (plan Review Focus 2).
  */
 @RunWith(AndroidJUnit4::class)
 class StartupBenchmark {
@@ -31,7 +30,16 @@ class StartupBenchmark {
         setupBlock = { pressHome() },
     ) {
         startActivityAndWait()
-        val shown = device.wait(Until.hasObject(By.textStartsWith("ProViewer core ")), 5_000)
-        check(shown) { "Engine version text not shown: R8 may have stripped uniffi/JNA" }
+        // The first screen is the Library (its title is always composed; the engine version is the
+        // last grid item and is not composed on a large library) or First run on an empty install.
+        val deadline = System.currentTimeMillis() + 5_000
+        var shown = false
+        while (!shown && System.currentTimeMillis() < deadline) {
+            shown = device.hasObject(By.pkg("com.proviewer.app").text("Library")) ||
+                device.hasObject(By.text("Read comics from your folder")) ||
+                device.hasObject(By.textStartsWith("ProViewer core "))
+            if (!shown) Thread.sleep(100)
+        }
+        check(shown) { "Library or first-run screen not shown: R8 may have stripped uniffi/JNA" }
     }
 }

@@ -81,7 +81,11 @@ class ReaderScreenTest {
         setDataAndType(uri, "application/zip")
     }
 
-    private fun launch(uri: Uri): ActivityScenario<MainActivity> = ActivityScenario.launch(intent(uri))
+    /** Saved positions are keyed by URI and the same fixtures are reopened by many tests: start clean. */
+    private fun launch(uri: Uri): ActivityScenario<MainActivity> {
+        runBlocking { (context.applicationContext as ProViewerApp).libraryDb.clearAllTables() }
+        return ActivityScenario.launch(intent(uri))
+    }
 
     private fun grabVm(scenario: ActivityScenario<MainActivity>): ReaderViewModel {
         val holder = arrayOfNulls<ReaderViewModel>(1)

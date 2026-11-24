@@ -221,4 +221,29 @@ class WebtoonLayoutTest {
         val mid = WebtoonLayout.build(1, 500, 2000, { IntSize(500, 1000) }, { false })
         assertEquals(1000.0 - 2000.0 / 3.0, mid.maxScroll(3f), 0.0)
     }
+
+    @Test
+    fun yOf_and_fractionAt_round_trip() {
+        val l = threePageLayout() // heights 1000, 1500, 2000: tops 0, 1000, 2500
+        assertEquals(1000.0 + 0.4 * 1500, l.yOf(1, 0.4f), 1e-4)
+        assertEquals(0.0, l.yOf(0, 0f), 0.0)
+        for ((page, fraction) in listOf(0 to 0f, 0 to 0.5f, 1 to 0.4f, 2 to 0.75f)) {
+            val (p, f) = l.fractionAt(l.yOf(page, fraction))
+            assertEquals(page, p)
+            assertEquals(fraction, f, 1e-4f)
+        }
+    }
+
+    @Test
+    fun fractionAt_is_half_open_and_clamps() {
+        val l = threePageLayout()
+        // A Y exactly at a page top belongs to that page with fraction 0.
+        assertEquals(1 to 0f, l.fractionAt(1000.0))
+        // The very end stays on the last page with a fraction strictly below 1.
+        val (p, f) = l.fractionAt(l.totalHeight)
+        assertEquals(2, p)
+        assertTrue("fraction $f must be < 1", f < 1f && f > 0.99f)
+        // Outside the content clamps to the first / last page.
+        assertEquals(0 to 0f, l.fractionAt(-50.0))
+    }
 }
