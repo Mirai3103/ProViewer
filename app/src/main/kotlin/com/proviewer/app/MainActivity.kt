@@ -11,17 +11,22 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.annotation.VisibleForTesting
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.proviewer.app.bench.VariantFeatures
@@ -35,17 +40,27 @@ import com.proviewer.app.nav.FolderError
 import com.proviewer.app.nav.NavStack
 import com.proviewer.app.nav.NavViewModel
 import com.proviewer.app.nav.Route
+import com.proviewer.app.library.db.ChapterEntity
+import com.proviewer.app.library.db.LibraryDao
 import com.proviewer.app.open.BookOpener
+import com.proviewer.app.reader.ChapterNeighbors
+import com.proviewer.app.reader.ChapterRef
+import com.proviewer.app.reader.OpenPlan
 import com.proviewer.app.reader.ReaderScreen
 import com.proviewer.app.reader.ReaderViewModel
-import com.proviewer.app.reader.StartPosition
+import com.proviewer.app.reader.ReaderWindowEffects
+import com.proviewer.app.reader.ReadingSettings
+import com.proviewer.app.reader.SettingsBinding
 import com.proviewer.app.reader.TapAction
+import com.proviewer.app.reader.display.LocalReaderDisplay
+import com.proviewer.app.reader.display.ReaderDisplay
 import com.proviewer.app.reader.keyAction
 import com.proviewer.app.reader.startPositionFor
 import com.proviewer.app.ui.ProViewerTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 
 /**
@@ -58,6 +73,7 @@ import kotlinx.coroutines.withContext
  * current screen once it is open. The reader's [ReaderViewModel] survives rotation and also runs
  * the open (copy progress, errors), so an open in flight survives rotation too.
  */
+@OptIn(ExperimentalComposeUiApi::class)
 class MainActivity : ComponentActivity() {
     private val app get() = application as ProViewerApp
     private val opener by lazy { BookOpener(applicationContext, app.engine) }
@@ -94,10 +110,18 @@ class MainActivity : ComponentActivity() {
         setContent {
             ProViewerTheme {
                 val stack = navViewModel.nav
-                if (stack == null) {
-                    Surface(modifier = Modifier.fillMaxSize()) {} // neutral loading frame
-                } else {
-                    AppContent(stack)
+                // The reader (and the Benchmark screen hosting it) shows the stored display settings.
+                val displaySettings by app.display.settings.collectAsState()
+                val display = remember(displaySettings) { ReaderDisplay(displaySettings, app.display::update) }
+                // testTagsAsResourceId exposes the test tags as resource ids to UiAutomator (benchmark).
+                CompositionLocalProvider(LocalReaderDisplay provides display) {
+                    Box(Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }) {
+                        if (stack == null) {
+                            Surface(modifier = Modifier.fillMaxSize()) {} // neutral loading frame
+                        } else {
+                            AppContent(stack)
+                        }
+                    }
                 }
             }
         }
@@ -114,6 +138,19 @@ class MainActivity : ComponentActivity() {
                 val uri = readerViewModel.openUri.orEmpty()
                 stack.push(Route.Reader(uri, uri))
             }
+        }
+        // The reader asked for another chapter (a second step at an edge, or the panel button):
+        // save the position, drop the book and replace the reader route; its own effect below then
+        // opens the new chapter at its saved position with the series settings re-resolved. No
+        // suspension between consuming the request and the replacement, so a recomposition on the
+        // request's reset cannot cancel it half way.
+        val chapterRequest = readerViewModel.chapterRequest
+        LaunchedEffect(chapterRequest, stack) {
+            val ref = readerViewModel.consumeChapterRequest() ?: return@LaunchedEffect
+            if (stack.top !is Route.Reader) return@LaunchedEffect
+            app.flushProgress()
+            readerViewModel.dismiss()
+            stack.replaceTop(Route.Reader(ref.uri, ref.uri))
         }
         // Cover rendering waits while a reader is open (the store is built off the main thread)
         // and resumes when the reader route leaves the stack or the Activity is destroyed.
@@ -183,6 +220,8 @@ class MainActivity : ComponentActivity() {
             Route.Settings -> Surface(modifier = Modifier.fillMaxSize()) {
                 val rootsFlow = remember { app.libraryDb.libraryDao().roots() }
                 val roots by rootsFlow.collectAsState(initial = emptyList())
+                val defaultsFlow = remember { app.readingSettings.global }
+                val defaults by defaultsFlow.collectAsState(initial = null as ReadingSettings?)
                 SettingsScreen(
                     roots = roots,
                     onAddFolder = { openDocumentTree.launch(null) },
@@ -190,6 +229,8 @@ class MainActivity : ComponentActivity() {
                     error = folderError,
                     onBack = { stack.pop() },
                     onBenchmark = benchmark,
+                    defaults = defaults,
+                    onDefaultsChange = app.readingSettings::setGlobal,
                 )
             }
             is Route.Series -> SeriesScreen(
@@ -199,6 +240,10 @@ class MainActivity : ComponentActivity() {
                 onOpenChapter = { stack.push(Route.Reader(it, it)) },
             )
             is Route.Reader -> {
+                // The reader's window state (screen on, immersive bars, brightness) spans the
+                // opening frame and the reader, so a chapter change (the book is dropped and the
+                // next one opens) never drops it in between. The bars stay hidden while opening.
+                ReaderWindowEffects(barsVisible = readerViewModel.state?.overlayVisible == true)
                 // No book attached: a library chapter was just tapped, or the process was killed
                 // and this route was restored. Open it with the position saved in the database.
                 LaunchedEffect(route) {
@@ -213,7 +258,7 @@ class MainActivity : ComponentActivity() {
                         onBack = { exitReader(stack) },
                     )
                 } else {
-                    ReaderScreen(vm = readerViewModel, onBack = { exitReader(stack) })
+                    ReaderScreen(vm = readerViewModel, onBack = { exitReader(stack) }, windowEffects = false)
                 }
             }
             Route.Benchmark -> VariantFeatures.BenchmarkScreen(onBack = { stack.pop() })
@@ -230,23 +275,62 @@ class MainActivity : ComponentActivity() {
             uri = uri,
             progressKey = progressKey,
             persistGrant = persistGrant,
-            positionFor = { pageCount -> savedPosition(uri.toString(), progressKey, pageCount) },
+            prepare = { pageCount -> prepareOpen(uri.toString(), progressKey, pageCount) },
             sink = app.progressRecorder,
         )
     }
 
-    /** Records the page count of a library chapter and reads the saved position, both off the main thread. */
-    private suspend fun savedPosition(uri: String, progressKey: String, pageCount: Int): StartPosition =
+    /**
+     * Everything the reader needs to start, off the main thread: records the page count of a
+     * library chapter, reads the saved position and the effective reading settings. The settings
+     * key is the chapter's series (so every chapter of a series, and a standalone book on its own,
+     * share one set of overrides); a loose file has no chapter row and keys by [progressKey]. The
+     * neighbouring chapters are looked up by ordinal, except for a standalone book or a loose file.
+     */
+    private suspend fun prepareOpen(uri: String, progressKey: String, pageCount: Int): OpenPlan =
         withContext(Dispatchers.IO) {
+            val libraryDao = app.libraryDb.libraryDao()
             try {
-                app.libraryDb.libraryDao().setPageCount(uri, pageCount)
+                libraryDao.setPageCount(uri, pageCount)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.w(TAG, "recording the page count of $uri failed", e)
             }
-            startPositionFor(app.libraryDb.progressDao().get(progressKey), pageCount)
+            val start = startPositionFor(app.libraryDb.progressDao().get(progressKey), pageCount)
+            val chapter = libraryDao.chapter(uri)
+            val key = chapter?.seriesUri ?: progressKey
+            val store = app.readingSettings
+            // A failed lookup only costs the chapter navigation, not the position and settings.
+            val neighbors = try {
+                neighborsOf(libraryDao, chapter)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "looking up the chapters around $uri failed", e)
+                null
+            }
+            OpenPlan(
+                start,
+                store.effective(key),
+                SettingsBinding(key, store.global.first(), store),
+                neighbors,
+            )
         }
+
+    /** The chapters around [chapter] in its series; null for a loose file (no row) and a standalone book. */
+    private suspend fun neighborsOf(libraryDao: LibraryDao, chapter: ChapterEntity?): ChapterNeighbors? {
+        if (chapter == null) return null
+        val series = libraryDao.series(chapter.seriesUri).first()
+        if (series == null || series.standalone) return null
+        return ChapterNeighbors(
+            currentTitle = chapter.title,
+            previous = libraryDao.previousChapter(chapter.seriesUri, chapter.ordinal)?.toRef(),
+            next = libraryDao.nextChapter(chapter.seriesUri, chapter.ordinal)?.toRef(),
+        )
+    }
+
+    private fun ChapterEntity.toRef() = ChapterRef(uri, title)
 
     /** Test seam: makes the retained reader ViewModel look fresh, as after process death. */
     @VisibleForTesting
@@ -270,11 +354,11 @@ class MainActivity : ComponentActivity() {
         if (nav?.top is Route.Reader) {
             when (keyAction(keyCode)) {
                 TapAction.Next -> {
-                    readerViewModel.next()
+                    readerViewModel.next(repeat = (event?.repeatCount ?: 0) > 0)
                     return true
                 }
                 TapAction.Previous -> {
-                    readerViewModel.previous()
+                    readerViewModel.previous(repeat = (event?.repeatCount ?: 0) > 0)
                     return true
                 }
                 TapAction.ToggleOverlay -> {

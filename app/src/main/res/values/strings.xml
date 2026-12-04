@@ -18,6 +18,14 @@
     <string name="settings_remove_message">%1$s will be removed from the library, together with its reading progress. The files themselves are not touched.</string>
     <string name="settings_remove_confirm">Remove</string>
     <string name="settings_remove_cancel">Cancel</string>
+    <string name="settings_reading_defaults">Reading defaults</string>
+    <string name="settings_default_layout">Layout</string>
+    <string name="settings_default_direction">Direction</string>
+    <string name="settings_default_fit">Fit</string>
+    <string name="settings_default_split">Split wide pages</string>
+    <string name="settings_split_auto">Auto</string>
+    <string name="settings_split_on">On</string>
+    <string name="settings_split_off">Off</string>
     <string name="folder_add_failed">Could not add this folder. Please try another one.</string>
     <string name="folder_remove_failed">Could not remove this folder. Please try again.</string>
     <string name="nav_back">Back</string>
@@ -42,7 +50,6 @@
     <string name="chapter_read">Read</string>
     <string name="chapter_mark_read">Mark read</string>
     <string name="chapter_mark_unread">Mark unread</string>
-    <string name="image_folders_next_update">Image folders arrive in the next update.</string>
     <string name="open_back_to_library">Back to library</string>
     <string name="reader_opening">Opening…</string>
     <string name="reader_layout_cycle">Next layout</string>
@@ -61,4 +68,19 @@
     <string name="reader_split_off">Split: Off</string>
     <string name="reader_shift_on">Shift: On</string>
     <string name="reader_shift_off">Shift: Off</string>
+    <string name="reader_reset_settings">Reset to defaults</string>
+    <string name="reader_display">Display</string>
+    <string name="display_title">Display</string>
+    <string name="display_close">Done</string>
+    <string name="display_follow_system">System brightness</string>
+    <string name="display_brightness">Brightness</string>
+    <string name="display_warm">Warm filter</string>
+    <string name="display_warm_strength">Warm filter strength</string>
+    <string name="display_invert">Invert</string>
+    <string name="display_grayscale">Grayscale</string>
+    <string name="chapter_edge_finished">%1$s finished</string>
+    <string name="chapter_edge_next">Next: %1$s</string>
+    <string name="chapter_edge_last">Last chapter</string>
+    <string name="chapter_edge_previous">Previous: %1$s</string>
+    <string name="chapter_edge_first">First chapter</string>
 </resources>

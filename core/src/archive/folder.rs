@@ -19,7 +19,7 @@ pub struct FolderSource {
 
 /// Directory levels below the opened directory that are searched (`a/b/c/d/1.jpg` is found,
 /// `a/b/c/d/e/1.jpg` is not).
-const MAX_DEPTH: usize = 4;
+pub(crate) const MAX_DEPTH: usize = 4;
 
 struct Scan<'a> {
     limits: &'a Limits,

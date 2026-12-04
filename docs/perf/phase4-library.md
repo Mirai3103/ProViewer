@@ -236,3 +236,131 @@ Fixed in the final-review fix wave (commit `fix: final review — ...`):
 - Global defaults and per-series reading settings.
 - Display controls (brightness / colour, spec 5.6).
 - Next / previous chapter (spec 5.9).
+
+## Phase 4b
+
+Commits authorized: yes (owner, 2026-11-24). Branch `phase-4b` from local `master` (`38ca999`). Nothing is pushed or merged.
+
+Test device: emulator `ProViewer_API37` (`emulator-5554`) only. No real-device runs.
+
+### Task 1 — Preflight and baseline (2026-11-24, HEAD `38ca999`)
+
+| Check | Result |
+| --- | --- |
+| `scripts/check-env.ps1` (platform-tools on PATH) | all OK, exit 0 |
+| `emulator -list-avds` | lists `ProViewer_API37` |
+| `wsl -l -q` | lists `proviewer` |
+| `adb devices` | `emulator-5554` (AVD `ProViewer_API37`) |
+| `cargo test --workspace` | 211 passed, 0 failed, 1 ignored (17 test binaries) |
+| `./gradlew :app:testDebugUnitTest --rerun-tasks` | 176 tests, 0 failures, 0 errors, 0 skipped |
+
+### Task 3 — Fuzz (2026-11-24)
+
+`scripts/fuzz.ps1 -Target <t> -Seconds 900` inside WSL distro `proviewer`, run one after the other. `external` is the new
+target (`core/fuzz/harness.rs` `run_external`); `archive` is rerun because `archive/mod.rs` changed in Task 2. `HEAD` is the
+commit holding the fuzzed code. `core/fuzz/artifacts/` holds no files after both runs. A Gradle `assembleDebug` ran
+at the same time as the `external` run, so its exec/s is not a clean throughput figure.
+
+| Target | Seconds | HEAD | Executions | Corpus size | Result |
+| --- | --- | --- | --- | --- | --- |
+| `external` | 900 | `6b3be95` | 1,627,284 | 1300 units (1704 Kb) | finished cleanly |
+| `archive` | 900 | `6b3be95` | 1,086,102 | 951 units (4861 Kb) | finished cleanly |
+
+## Phase 4b exit (2026-12-04, branch `phase-4b`, HEAD `af7dc5b` plus the `gen-corpus` fix in this commit)
+
+All runs on the emulator `ProViewer_API37` (`emulator-5554`) only. Nothing was installed on or run on the phone.
+
+### Versions
+
+Unchanged from 4a (Compose BOM 2026.11.01, Room 2.8.5, KSP 2.3.14, AGP 9.5.1, Kotlin 2.4.21; app versionName 0.1.0,
+versionCode 1). Room schema is v2 (auto-migration from v1, Task 5).
+
+### Verification
+
+| Step | Command | Result |
+| --- | --- | --- |
+| Rust | `cargo test --workspace` | 219 passed, 0 failed, 1 ignored (17 test binaries) |
+| JVM suite | `./gradlew :app:testDebugUnitTest --rerun-tasks` | 223 tests, 0 failures, 0 errors, 0 skipped (28 classes) |
+| Instrumented suite, run 1 | `ANDROID_SERIAL=emulator-5554 ./gradlew :app:connectedDebugAndroidTest` (cold AVD) | 178 tests, 171 pass, 7 FAILED (stale corpus cache, see below) |
+| Re-run of the two failing classes | `-Pandroid.testInstrumentationRunnerArguments.class=...DisplayFilterTest,...PageRendererTest` | 9/9 pass |
+| Instrumented suite, run 2 | same command, after the `gen-corpus` fix | **178 tests, 178 pass, 0 failures** (the first fully green full run recorded in Phase 4) |
+| Benchmark screen | `BenchmarkRunTest` (part of run 2) | 3/3 pass, filters on, numbers ignored (spec 6.5) |
+| Release build | `./gradlew :app:assembleRelease :app:assembleBenchmark :benchmark:assemble` | BUILD SUCCESSFUL |
+| 16 KB alignment | `scripts/check-16kb.ps1 -Apk` on release, benchmark and debug APKs | OK for all three (every `.so` align 0x4000) |
+| Release is benchmark-free | `scripts/check-release-clean.ps1 -Apk app-release-unsigned.apk` | OK, no benchmark code |
+
+Run 2 per class (tests, all 0 failures): BenchmarkRunTest 3, BookOpenerTest 8, ChapterNavTest 11, CorpusGeneratorTest 1,
+DisplayFilterTest 5, EngineHelloTest 2, NativePixelsTest 7, OverlayTest 4, PageRendererTest 4, ProgressRestoreTest 8,
+ReaderScreenTest 15, ReadingSettingsFlowTest 4, TwoPageTest 12, WebtoonTest 17, ZoomTest 8, FrameRecorderTest 2,
+CoverStoreTest 8, FirstRunTest 5, ImageFolderTest 3, LibraryDaoTest 19, LibraryFlowTest 13, MigrationTest 1, SafTreeTest 4,
+ScannerTest 13, NavViewModelRestoreTest 1.
+
+Run 1 failures: `DisplayFilterTest` (4 of 5) and `PageRendererTest` (3 of 4), all `EngineException$UnsupportedFormat: ...
+is neither a folder nor a ZIP` on `display-corpus/*.cbz` and `page-renderer-corpus/*.cbz`. Cause: an earlier full run was
+killed by the host (low memory) while the corpus was being generated, so AGP never uninstalled the app and truncated archives
+stayed in its cache (`-no-snapshot-load` keeps userdata). `CorpusGenerator.ensure` reuses any existing file once the
+directory stamp matches, and `gen-corpus` wrote archives in place. Fix: `write_cbz` now writes `<name>.part` and renames it
+into place (test `write_cbz_replaces_a_truncated_file_and_leaves_no_part_file`; it guards against a leftover part file, the
+atomicity itself is not simulated). Before a full suite, `adb uninstall com.proviewer.app` also clears any stale cache.
+
+Fuzz: see "Task 3 — Fuzz" above (`external` and `archive`, 900 s each, finished cleanly at `6b3be95`).
+
+### Rotation flakes: root cause found (Task 8)
+
+The `rotate()` helpers in `TwoPageTest` and `WebtoonTest` called `setContent` and checked the orientation in two separate
+`onActivity` calls. When the activity recreation landed between them, the helper returned with the new activity holding no
+content (diagnosed: empty content `FrameLayout`, no `ComposeView`), and the 60 s viewport wait timed out. With the Task 8
+code this failed about 7 times in 10 (base code passed 4/4); after the fix (check and compose in one main-thread call)
+`rotations_and_layout_cycles_never_draw_recycled_bitmaps` passed 5/5 alone and every later class and full run was green
+for TwoPage. This is the likely cause of the 4a "rotation wait" flakes (`rotations_and_layout_cycles_...`,
+`auto_rotation_switches_and_keeps_page`, `manual_layout_wins_over_rotation`, `WebtoonTest.rotation_keeps_anchor_page`).
+Still seen during 4b class runs and passed on a re-run: `WebtoonTest.double_tap_zooms_and_rerenders_visible_tiles_only`
+("every started tile must land done", twice), `WebtoonTest.probe_failed_page_is_labelled_with_page_number_and_reason`
+(PixelCopy, once). One class run was aborted by an emulator `system_server` crash ("INSTRUMENTATION_ABORTED: System has
+crashed"); a cold AVD restart fixed it.
+
+### What 4b delivers
+
+- Engine: an external page source over a uniffi `DocumentOpener` callback and `Engine.openEntries` (one fd per image), with
+  its own fuzz target; image-folder chapters open through it, with covers.
+- Room schema v2: `progress.pageCount` (Continue reading for finished loose files and unavailable roots), loose-file grant
+  cap (64), locale-proof `StartupBenchmark` guard.
+- Global reading defaults and per-series overrides (layout, direction, fit, split, shift), resolved on open.
+- Display: brightness with extra dim below the system minimum, warm filter, invert, grayscale; persisted globally.
+- Next / previous chapter: an edge panel at the first / last unit (paged) or the column ends (Webtoon), opened by a second
+  page turn, a pull past the edge (48 dp) or the panel button; held keys never leave the chapter; standalone books and loose
+  files show no panel. The chapter being left at its end is marked read. The reader route keeps keep-screen-on, immersive
+  bars and the brightness across the switch, and its opening frame is dark.
+
+### Open items
+
+- Very large pages (owner question, 2026-12-04): the engine limit is a fixed 100 MP (`Limits::default`) and the decode cache
+  256 MB, whatever the device. A 4096x40000 page (164 MP) opens only as a baseline JPEG (DCT 1/2, 2048x20000, about 160 MB);
+  progressive JPEG, PNG and WebP pages of that size fail with a page error, and such pages evict each other from the cache.
+  Options for a later phase: limits and cache sized from device RAM, or region (strip) decoding.
+- Task 8 minor items accepted in review: the panel's polite live region may not announce its first appearance (`paneTitle`
+  would); the panel-click tests do not assert stack depth (replacement is covered by `NavStackTest`); a paged drag that starts
+  on the second-to-last unit cannot trigger the edge step in the same drag (the next drag does); the opening frame skips the
+  dim scrim and uses the baseline dark scheme; the first open from the library is now immersive too.
+- Minor items deferred in the Task 2-7 reviews were not kept in a ledger available at this exit; none is recorded here.
+- Still open from 4a: Compose v1 test-rule deprecations, `android-37.1` not checked by `check-env`, the 4a minor items list
+  above.
+
+### Owner checkpoints (not machine-verified)
+
+- Image folders on the real comics folder (open, covers, Continue reading).
+- Brightness below the system minimum (extra dim) on the phone, and how the warm filter looks.
+- The edge panels' wording in Vietnamese ("... finished", "Next: ...", "Last chapter" and their translations), and the panel
+  over a display cutout.
+- A chapter switch at night: no flash, brightness kept.
+- Still open from 4a: real process death, dark mode and visuals, R25 layout-cycle button, finished-series primary button.
+
+### Owner hand-off
+
+APKs (built 2026-12-04 from the 4b code):
+
+- Debug: `E:\Code\ProViewer\app\build\outputs\apk\debug\app-debug.apk` (47.9 MB)
+- Benchmark: `E:\Code\ProViewer\app\build\outputs\apk\benchmark\app-benchmark.apk` (12.1 MB)
+- Release (unsigned, only used for the checks above): `E:\Code\ProViewer\app\build\outputs\apk\release\app-release-unsigned.apk`
+
+The owner installs the APK on the phone. No step of this plan installed anything on, or ran anything on, the phone.

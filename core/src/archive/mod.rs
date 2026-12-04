@@ -1,8 +1,10 @@
 //! Page sources: a folder or a ZIP/CBZ archive exposed as an ordered list of page byte blobs.
 
+pub mod external;
 pub mod folder;
 pub mod zip;
 
+pub use external::{EntryReader, ExternalEntry, ExternalSource};
 pub use folder::FolderSource;
 pub use zip::ZipSource;
 

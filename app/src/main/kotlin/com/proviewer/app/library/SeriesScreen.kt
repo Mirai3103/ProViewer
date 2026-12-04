@@ -25,8 +25,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -49,8 +47,7 @@ import com.proviewer.app.library.db.ChapterRow
 /**
  * One series: header (cover, title, chapter and read counts), the primary Continue / Start
  * button, and the chapters in order with their state (`page / count`, a check mark once read).
- * Long-press a chapter for Mark read / Mark unread. Image-folder chapters explain in a snackbar
- * that they arrive in the next update.
+ * Long-press a chapter for Mark read / Mark unread.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -68,8 +65,6 @@ fun SeriesScreen(
     val rows by rowsFlow.collectAsState(initial = emptyList())
     val target by targetFlow.collectAsState(initial = null)
     val listState = rememberLazyListState()
-    val snackbar = remember { SnackbarHostState() }
-    val openChapter = rememberChapterOpener(vm, snackbar, onOpenChapter)
     // The chapter whose long-press menu is open, by uri so it survives rotation.
     var menuFor by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -85,7 +80,6 @@ fun SeriesScreen(
                 },
             )
         },
-        snackbarHost = { SnackbarHost(snackbar) },
     ) { inner ->
         LazyColumn(
             state = listState,
@@ -116,7 +110,7 @@ fun SeriesScreen(
             target?.let { t ->
                 item(key = "primary") {
                     Button(
-                        onClick = { openChapter(t.uri) },
+                        onClick = { onOpenChapter(t.uri) },
                         modifier = Modifier.padding(16.dp).fillMaxWidth().heightIn(min = 48.dp).testTag("series-continue"),
                     ) {
                         Text(if (t.isStart) stringResource(R.string.series_start) else stringResource(R.string.series_continue, t.title))
@@ -127,7 +121,7 @@ fun SeriesScreen(
                 ChapterItem(
                     row = row,
                     menuOpen = menuFor == row.chapter.uri,
-                    onClick = { openChapter(row.chapter.uri) },
+                    onClick = { onOpenChapter(row.chapter.uri) },
                     onLongClick = { menuFor = row.chapter.uri },
                     onDismissMenu = { menuFor = null },
                     onMark = { read ->

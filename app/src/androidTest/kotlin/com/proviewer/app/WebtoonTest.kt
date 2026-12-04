@@ -189,8 +189,12 @@ class WebtoonTest {
         scenario: ActivityScenario<ComponentActivity>,
         readerVm: ReaderViewModel,
         probe: RecordingProbe,
-    ) {
+        accept: (ComponentActivity) -> Boolean = { true },
+    ): Boolean {
+        var shown = false
         scenario.onActivity { activity ->
+            if (!accept(activity)) return@onActivity
+            shown = true
             activity.setContent {
                 CompositionLocalProvider(LocalReaderProbe provides probe) {
                     ReaderScreen(
@@ -204,6 +208,7 @@ class WebtoonTest {
                 }
             }
         }
+        return shown
     }
 
     /** Launches [ReaderScreen] in its own [ComponentActivity] and attaches [file]'s book. */
@@ -415,13 +420,13 @@ class WebtoonTest {
         var lastError: Throwable? = null
         while (System.currentTimeMillis() < deadline) {
             try {
-                showReader(scenario, readerVm, probe)
-                var matches = false
-                scenario.onActivity { activity ->
-                    matches = (activity.resources.configuration.orientation ==
+                // Check the orientation and compose in one main-thread call: checked separately,
+                // the recreation can land in between, leaving the new activity with no content.
+                val shown = showReader(scenario, readerVm, probe) { activity ->
+                    (activity.resources.configuration.orientation ==
                         android.content.res.Configuration.ORIENTATION_LANDSCAPE) == wantLandscape
                 }
-                if (matches) return
+                if (shown) return
             } catch (e: Throwable) {
                 lastError = e
             }

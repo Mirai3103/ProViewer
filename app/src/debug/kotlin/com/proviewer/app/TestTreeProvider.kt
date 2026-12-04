@@ -14,6 +14,7 @@ import com.proviewer.app.bench.CorpusGenerator
 import kotlinx.coroutines.runBlocking
 import java.io.File
 import java.io.FileNotFoundException
+import java.util.zip.ZipFile
 
 /**
  * Debug-only read-only [DocumentsProvider] (authority [TestTree.AUTHORITY]) serving the in-memory
@@ -23,7 +24,10 @@ import java.io.FileNotFoundException
  */
 class TestTreeProvider : DocumentsProvider() {
 
-    override fun onCreate(): Boolean = true
+    override fun onCreate(): Boolean {
+        TestTree.cacheDir = requireNotNull(context).cacheDir
+        return true
+    }
 
     override fun queryRoots(projection: Array<out String>?): Cursor {
         val cursor = MatrixCursor(projection ?: DEFAULT_ROOT_PROJECTION)
@@ -84,10 +88,7 @@ class TestTreeProvider : DocumentsProvider() {
     private fun fileFor(node: TestTree.Node): File {
         val cache = requireNotNull(context).cacheDir
         return when (val src = requireNotNull(node.source)) {
-            is TestTree.Source.Corpus -> {
-                ensureCorpus(cache)
-                File(cache, "$CORPUS_DIR/${src.name}")
-            }
+            is TestTree.Source.Corpus -> TestTree.corpusFile(src.name)
             is TestTree.Source.Jpeg -> synchronized(fileLock) {
                 File(cache, "$JPEG_DIR/%08x.jpg".format(src.color)).also { if (!it.isFile) writeJpeg(it, src.color) }
             }
@@ -110,27 +111,12 @@ class TestTreeProvider : DocumentsProvider() {
         bitmap.recycle()
     }
 
-    private fun ensureCorpus(cache: File) {
-        if (corpusReady) return
-        synchronized(fileLock) {
-            if (corpusReady) return
-            runBlocking { CorpusGenerator.ensure(File(cache, CORPUS_DIR), SCALE, TestTree.CORPUS_NAMES) }
-            corpusReady = true
-        }
-    }
-
     private companion object {
-        // A separate dir from TestCbzProvider's `corpus`, which is stamped with a different name list.
-        const val CORPUS_DIR = "tree-corpus"
         const val JPEG_DIR = "tree-jpeg"
         const val BYTES_DIR = "tree-bytes"
-        const val SCALE = 0.05f
         const val JPEG_WIDTH = 64
         const val JPEG_HEIGHT = 96
         val fileLock = Any()
-
-        @Volatile
-        var corpusReady = false
 
         val DEFAULT_ROOT_PROJECTION = arrayOf(
             Root.COLUMN_ROOT_ID,
@@ -165,6 +151,32 @@ object TestTree {
 
     internal val CORPUS_NAMES = listOf("mixed-small.cbz", "two-page.cbz", "webtoon-long.cbz", "double-spread.cbz")
 
+    /** The app's cache dir, set by [TestTreeProvider.onCreate] (the provider runs in the app process). */
+    @Volatile
+    internal var cacheDir: File? = null
+
+    // A separate dir from TestCbzProvider's `corpus`, which is stamped with a different name list.
+    private const val CORPUS_DIR = "tree-corpus"
+    private const val CORPUS_SCALE = 0.05f
+    private val corpusLock = Any()
+
+    @Volatile
+    private var corpusReady = false
+
+    /** The generated corpus CBZ [name]; the corpus is generated on first use. */
+    internal fun corpusFile(name: String): File {
+        val dir = File(requireNotNull(cacheDir) { "TestTreeProvider is not created yet" }, CORPUS_DIR)
+        if (!corpusReady) {
+            synchronized(corpusLock) {
+                if (!corpusReady) {
+                    runBlocking { CorpusGenerator.ensure(dir, CORPUS_SCALE, CORPUS_NAMES) }
+                    corpusReady = true
+                }
+            }
+        }
+        return File(dir, name)
+    }
+
     fun treeUri(root: String): Uri = DocumentsContract.buildTreeDocumentUri(AUTHORITY, root)
 
     sealed interface Source {
@@ -184,6 +196,20 @@ object TestTree {
         }
 
         fun add(path: String, bytes: ByteArray) = put(path, Source.Bytes(bytes))
+
+        /**
+         * Adds every file entry of the corpus CBZ [corpusName] as a file under [dirPath], keeping the
+         * entry's relative name: the extracted twin of `add("<dirPath>.cbz", corpusName)`.
+         */
+        fun addExtracted(dirPath: String, corpusName: String) {
+            require(corpusName in CORPUS_NAMES) { "unknown corpus file $corpusName" }
+            ZipFile(corpusFile(corpusName)).use { zip ->
+                for (entry in zip.entries()) {
+                    if (entry.isDirectory) continue
+                    add("$dirPath/${entry.name}", zip.getInputStream(entry).use { it.readBytes() })
+                }
+            }
+        }
 
         fun addJpeg(path: String, color: Int) = put(path, Source.Jpeg(color))
 

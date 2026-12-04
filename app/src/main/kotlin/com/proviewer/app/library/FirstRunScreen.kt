@@ -58,6 +58,7 @@ fun FirstRunScreen(
         ) {
             Text(
                 text = stringResource(R.string.first_run_headline),
+                modifier = Modifier.testTag("first-run-headline"),
                 style = MaterialTheme.typography.headlineMedium,
                 textAlign = TextAlign.Center,
             )

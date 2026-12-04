@@ -95,4 +95,25 @@ class ContinueReadingTest {
         val target = seriesStartTarget(listOf(row(1), row(2)), progress(9, 3), "One Piece")
         assertEquals(ContinueTarget("c1", "Chapter 1", "One Piece", 0, 20, isStart = true), target)
     }
+
+    @Test
+    fun finished_loose_file_hides() {
+        val loose = ProgressEntity("content://x/book.cbz", "book", 9, null, read = true, updatedAt = 10L, pageCount = 10)
+        assertNull(continueTarget(loose, null, null, null))
+    }
+
+    @Test
+    fun loose_file_uses_progress_page_count() {
+        val loose = ProgressEntity("content://x/book.cbz", "book", 3, null, read = false, updatedAt = 10L, pageCount = 10)
+        assertEquals(
+            ContinueTarget("content://x/book.cbz", "book", null, 3, 10),
+            continueTarget(loose, null, null, null),
+        )
+    }
+
+    @Test
+    fun unavailable_root_hides() {
+        assertNull(continueTarget(progress(2, 5), chapter(2), "One Piece", chapter(3), rootAvailable = false))
+        assertNull(continueTarget(progress(2, 19), chapter(2), "One Piece", chapter(3), rootAvailable = false))
+    }
 }

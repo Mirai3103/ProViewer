@@ -9,10 +9,13 @@ import com.proviewer.app.library.scan.LibraryScanner
 import com.proviewer.app.library.scan.SafTree
 import com.proviewer.app.library.scan.ScanRequests
 import com.proviewer.app.reader.ProgressRecorder
+import com.proviewer.app.reader.ReadingSettingsStore
+import com.proviewer.app.reader.display.DisplayStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import uniffi.proviewer_core.Engine
 import uniffi.proviewer_core.defaultEngineConfig
 import java.io.File
@@ -61,6 +64,22 @@ class ProViewerApp : Application() {
     /** Writes reading positions to the database, coalesced and off the main thread. */
     val progressRecorder: ProgressRecorder by lazy {
         ProgressRecorder(appScope, libraryDb.progressDao(), Dispatchers.IO, System::currentTimeMillis)
+    }
+
+    /** Held by every read-modify-write of the global settings row, which two stores write. */
+    private val globalSettingsLock = Mutex()
+
+    /** One IO thread for all settings writes. */
+    private val settingsIo = Dispatchers.IO.limitedParallelism(1)
+
+    /** Global reading defaults and per-series overrides; writes are serialized on one IO thread. */
+    val readingSettings: ReadingSettingsStore by lazy {
+        ReadingSettingsStore(appScope, libraryDb.settingsDao(), settingsIo, globalSettingsLock)
+    }
+
+    /** Brightness, warm filter, invert and grayscale; shares the global row (and its lock) with [readingSettings]. */
+    val display: DisplayStore by lazy {
+        DisplayStore(appScope, libraryDb.settingsDao(), settingsIo, globalSettingsLock)
     }
 
     /** Writes any pending reading position now; called when the app goes to the background. */

@@ -8,10 +8,16 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.proviewer.app.library.db.ChapterEntity
 import com.proviewer.app.library.db.LibraryDb
+import com.proviewer.app.library.db.GlobalSettingsEntity
 import com.proviewer.app.library.db.ProgressEntity
+import com.proviewer.app.library.db.ReadingSettingsEntity
 import com.proviewer.app.library.db.RootEntity
 import com.proviewer.app.library.db.SeriesEntity
 import com.proviewer.app.library.scan.ChapterKind
+import com.proviewer.app.reader.Direction
+import com.proviewer.app.reader.FitMode
+import com.proviewer.app.reader.LayoutChoice
+import com.proviewer.app.reader.SplitChoice
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -290,23 +296,79 @@ class LibraryDaoTest {
     @Test
     fun upsert_keeping_read_inserts_updates_and_keeps_the_flag() = runTest {
         val dao = db.progressDao()
-        dao.upsertKeepingRead("c", "Title", page = 3, webtoonFraction = 0.25f, reachedEnd = false, updatedAt = 10L)
+        dao.upsertKeepingRead("c", "Title", page = 3, webtoonFraction = 0.25f, reachedEnd = false, updatedAt = 10L, pageCount = null)
         assertEquals(
             ProgressEntity("c", "Title", 3, 0.25f, read = false, updatedAt = 10L),
             dao.get("c"),
         )
         // Reaching the end sets the flag; a later position keeps it and replaces the rest.
-        dao.upsertKeepingRead("c", "Title", page = 9, webtoonFraction = null, reachedEnd = true, updatedAt = 20L)
+        dao.upsertKeepingRead("c", "Title", page = 9, webtoonFraction = null, reachedEnd = true, updatedAt = 20L, pageCount = null)
         assertTrue(dao.get("c")!!.read)
-        dao.upsertKeepingRead("c", "Title", page = 2, webtoonFraction = 0.5f, reachedEnd = false, updatedAt = 30L)
+        dao.upsertKeepingRead("c", "Title", page = 2, webtoonFraction = 0.5f, reachedEnd = false, updatedAt = 30L, pageCount = null)
         assertEquals(
             ProgressEntity("c", "Title", 2, 0.5f, read = true, updatedAt = 30L),
             dao.get("c"),
         )
         // Mark unread clears the flag, and the next position write does not bring it back.
         dao.markUnread("c")
-        dao.upsertKeepingRead("c", "Title", page = 4, webtoonFraction = null, reachedEnd = false, updatedAt = 40L)
+        dao.upsertKeepingRead("c", "Title", page = 4, webtoonFraction = null, reachedEnd = false, updatedAt = 40L, pageCount = null)
         assertFalse(dao.get("c")!!.read)
+    }
+
+    @Test
+    fun previous_chapter_by_ordinal() = runTest {
+        seedTwoSeries()
+        assertEquals("s1c1", db.libraryDao().previousChapter("s1", 2)?.uri)
+        assertEquals("s1c0", db.libraryDao().previousChapter("s1", 1)?.uri)
+        assertNull(db.libraryDao().previousChapter("s1", 0))
+        assertNull(db.libraryDao().previousChapter("s2", 0))
+    }
+
+    private fun overrides(key: String) = ReadingSettingsEntity(
+        key = key, layout = LayoutChoice.Webtoon, direction = Direction.Rtl, fit = null, split = SplitChoice.On, shift = true,
+    )
+
+    @Test
+    fun delete_series_and_remove_root_drop_reading_settings() = runTest {
+        seedTwoSeries()
+        val settings = db.settingsDao()
+        settings.upsertOverrides(overrides("s1"))
+        settings.upsertOverrides(overrides("s2"))
+        settings.upsertOverrides(overrides("loose-file"))
+
+        db.libraryDao().deleteSeries(listOf("s1"))
+        assertNull(settings.overridesOnce("s1"))
+        assertNotNull(settings.overridesOnce("s2"))
+
+        db.libraryDao().removeRoot("root1")
+        assertNull(settings.overridesOnce("s2"))
+        assertEquals(overrides("loose-file"), settings.overridesOnce("loose-file"))
+    }
+
+    @Test
+    fun settings_dao_round_trip() = runTest {
+        val settings = db.settingsDao()
+        assertNull(settings.globalOnce())
+        assertNull(settings.global().first())
+        val g = GlobalSettingsEntity(
+            layout = LayoutChoice.TwoPage, direction = Direction.Rtl, fit = FitMode.Width, split = SplitChoice.Off,
+            followSystemBrightness = false, brightness = 0.25f, warm = true, warmStrength = 0.75f,
+            invert = true, grayscale = true,
+        )
+        settings.upsertGlobal(g)
+        assertEquals(g, settings.globalOnce())
+        assertEquals(g, settings.global().first())
+        settings.upsertGlobal(g.copy(brightness = 0.5f))
+        assertEquals(0.5f, settings.globalOnce()!!.brightness)
+
+        assertNull(settings.overridesOnce("k"))
+        val o = ReadingSettingsEntity("k", layout = null, direction = Direction.Ltr, fit = FitMode.Height, split = null, shift = false)
+        settings.upsertOverrides(o)
+        assertEquals(o, settings.overridesOnce("k"))
+        assertEquals(o, settings.overrides("k").first())
+        settings.clearOverrides("k")
+        assertNull(settings.overridesOnce("k"))
+        assertNull(settings.overrides("k").first())
     }
 
     @Test

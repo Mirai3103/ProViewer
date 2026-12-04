@@ -15,7 +15,7 @@ import kotlinx.coroutines.withContext
  * only stores the update (the latest per key wins) and schedules one writer on [io]; page turns
  * and fling stops therefore cost a map put on the caller's thread, never a database access.
  *
- * Each write is `upsert(key, title, page, fraction, read = previousRead || reachedEnd, now)`: the
+ * Each write is `upsert(key, title, page, fraction, read = previousRead || reachedEnd, now, pageCount)`: the
  * read flag is sticky, so re-reading a finished chapter keeps it. [flush] writes whatever is
  * pending and returns once it (and any write already running) has completed; call it when the app
  * goes to the background so the last position is never lost.
@@ -87,6 +87,7 @@ class ProgressRecorder(
                 webtoonFraction = next.webtoonFraction,
                 reachedEnd = next.reachedEnd,
                 updatedAt = clock(),
+                pageCount = next.pageCount,
             )
         } catch (e: CancellationException) {
             throw e

@@ -4,8 +4,10 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.StatFs
+import android.provider.DocumentsContract.Document
 import android.provider.OpenableColumns
 import com.proviewer.app.engine.NativeBook
+import com.proviewer.app.library.LooseGrants
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -27,6 +29,8 @@ sealed interface OpenResult {
  * Opens a CBZ/ZIP through the engine. A seekable file descriptor is opened directly (`openFd`);
  * a non-seekable descriptor, a provider that cannot offer a whole-file fd, or a plain `file://`
  * URI falls back to copying the stream into `cacheDir/opened/<uuid>.cbz` and opening it by path.
+ * A directory document (an image-folder chapter) is opened through [openImageFolder]: no grant,
+ * no copy.
  *
  * Every failure path returns [OpenResult.Failed] rather than throwing; only coroutine cancellation
  * propagates. Safe to call from the main thread: all resolver and engine work runs on
@@ -64,6 +68,9 @@ class BookOpener(private val context: Context, private val engine: Engine) {
     /** The open itself, on the IO dispatcher. Must not suspend after producing its result. */
     private suspend fun openOnIo(uri: Uri, persistGrant: Boolean, onCopyProgress: (Long, Long?) -> Unit): OpenResult {
         val meta = metaOf(uri)
+
+        // An image-folder chapter: the engine reads its pages through per-page fds; no grant, no copy.
+        if (meta.mimeType == Document.MIME_TYPE_DIR) return openFolder(uri, meta.title)
 
         // A file:// URI names a local path; the engine opens it by path directly.
         if (uri.scheme == "file") return openByPath(uri, meta.title, persistGrant)
@@ -108,6 +115,15 @@ class BookOpener(private val context: Context, private val engine: Engine) {
             // NativeBook's constructor already released the book (and its fd) if it threw.
             OpenResult.Failed(reasonOfFailure(e))
         }
+    }
+
+    private fun openFolder(uri: Uri, title: String): OpenResult = try {
+        val book = openImageFolder(context.contentResolver, engine, uri, title)
+        OpenResult.Opened(NativeBook(book, copiedFile = null), title)
+    } catch (e: EngineException) {
+        OpenResult.Failed(reasonOf(e))
+    } catch (e: Exception) {
+        OpenResult.Failed(reasonOfUnexpected(e))
     }
 
     private fun openByPath(uri: Uri, title: String, persistGrant: Boolean): OpenResult {
@@ -190,30 +206,34 @@ class BookOpener(private val context: Context, private val engine: Engine) {
     private fun takePersistablePermission(uri: Uri) {
         try {
             context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            LooseGrants.trim(context.contentResolver)
         } catch (e: Exception) {
             // Nothing in Phase 2 depends on it.
         }
     }
 
-    private data class UriMeta(val title: String, val size: Long?)
+    private data class UriMeta(val title: String, val size: Long?, val mimeType: String?)
 
     private fun metaOf(uri: Uri): UriMeta {
         val fallback = uri.lastPathSegment ?: ""
-        val (name, size) = try {
+        val meta = try {
             context.contentResolver
-                .query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)
+                .query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE, Document.COLUMN_MIME_TYPE), null, null, null)
                 ?.use { c ->
-                    if (!c.moveToFirst()) return@use (null to null)
+                    if (!c.moveToFirst()) return@use null
                     val ni = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                     val si = c.getColumnIndex(OpenableColumns.SIZE)
-                    val name = if (ni >= 0) c.getString(ni) else null
-                    val size = if (si >= 0 && !c.isNull(si)) c.getLong(si) else null
-                    name to size
-                } ?: (null to null)
+                    val mi = c.getColumnIndex(Document.COLUMN_MIME_TYPE)
+                    UriMeta(
+                        title = if (ni >= 0) c.getString(ni) ?: fallback else fallback,
+                        size = if (si >= 0 && !c.isNull(si)) c.getLong(si) else null,
+                        mimeType = if (mi >= 0) c.getString(mi) else null,
+                    )
+                }
         } catch (e: Exception) {
-            null to null
+            null
         }
-        return UriMeta(name ?: fallback, size)
+        return meta ?: UriMeta(fallback, null, null)
     }
 
     private fun reasonOf(e: EngineException): String {

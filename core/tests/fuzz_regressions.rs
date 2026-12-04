@@ -11,7 +11,7 @@ fn fixture_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fuzz")
 }
 
-/// Runs one stored crash input through the target named by its file-name prefix (`archive-` or `decode-`).
+/// Runs one stored crash input through the target named by its file-name prefix (`archive-`, `decode-` or `external-`).
 #[allow(dead_code)] // used by the per-crash regression tests below, if any
 fn replay_fixture(name: &str) {
     let data = std::fs::read(fixture_dir().join(name)).expect("read fuzz fixture");
@@ -23,8 +23,10 @@ fn replay(name: &str, data: &[u8]) {
         harness::run_archive(data);
     } else if name.starts_with("decode-") {
         harness::run_decode(data);
+    } else if name.starts_with("external-") {
+        harness::run_external(data);
     } else {
-        panic!("fixture {name} must start with archive- or decode-");
+        panic!("fixture {name} must start with archive-, decode- or external-");
     }
 }
 
@@ -77,6 +79,18 @@ fn harness_runs_on_generated_seeds() {
         archives += 1;
     }
     assert_eq!(archives, 6);
+
+    let mut externals = 0;
+    for e in std::fs::read_dir(dir.path().join("external")).unwrap() {
+        let data = std::fs::read(e.unwrap().path()).unwrap();
+        // Each seed is a valid record sequence that lists at least one page.
+        use proviewer_core::archive::PageSource;
+        let src = harness::external_source(&data).expect("seed opens through the harness parser");
+        assert!(!src.pages().is_empty());
+        harness::run_external(&data);
+        externals += 1;
+    }
+    assert_eq!(externals, 6);
 
     let mut images = 0;
     for e in std::fs::read_dir(dir.path().join("decode")).unwrap() {

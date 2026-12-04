@@ -214,13 +214,20 @@ class TwoPageTest {
         return NativeBook(app.engine.openPath(file.absolutePath), copiedFile = null)
     }
 
-    /** Composes [ReaderScreen] for [readerVm] into the scenario's current activity. */
+    /**
+     * Composes [ReaderScreen] for [readerVm] into the scenario's current activity when [accept]
+     * allows that activity; true when it composed.
+     */
     private fun showReader(
         scenario: ActivityScenario<ComponentActivity>,
         readerVm: ReaderViewModel,
         probe: RecordingProbe,
-    ) {
+        accept: (ComponentActivity) -> Boolean = { true },
+    ): Boolean {
+        var shown = false
         scenario.onActivity { activity ->
+            if (!accept(activity)) return@onActivity
+            shown = true
             activity.setContent {
                 CompositionLocalProvider(LocalReaderProbe provides probe) {
                     ReaderScreen(
@@ -231,6 +238,7 @@ class TwoPageTest {
                 }
             }
         }
+        return shown
     }
 
     /**
@@ -270,14 +278,14 @@ class TwoPageTest {
         while (System.currentTimeMillis() < deadline) {
             try {
                 // The activity may be mid-recreation here; onActivity throws for a destroyed one
-                // and the next iteration targets the recreated instance instead.
-                showReader(scenario, readerVm, probe)
-                var matches = false
-                scenario.onActivity { activity ->
-                    matches = (activity.resources.configuration.orientation ==
+                // and the next iteration targets the recreated instance instead. The orientation
+                // check and the compose run in one main-thread call: checked separately, the
+                // recreation can land in between and leave the new activity with no content.
+                val shown = showReader(scenario, readerVm, probe) { activity ->
+                    (activity.resources.configuration.orientation ==
                         android.content.res.Configuration.ORIENTATION_LANDSCAPE) == wantLandscape
                 }
-                if (matches) return
+                if (shown) return
             } catch (e: Throwable) {
                 lastError = e
             }

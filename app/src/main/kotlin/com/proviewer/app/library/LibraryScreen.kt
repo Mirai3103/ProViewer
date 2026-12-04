@@ -66,8 +66,8 @@ import uniffi.proviewer_core.engineVersion
  * Continue-reading card, the grid of series and standalone books and the engine version as the
  * last full-width item. The grid renders from the database; the scan only adds to it.
  *
- * Series, standalone books and chapters open through the callbacks; an image-folder chapter or an
- * unavailable folder explains itself in a snackbar instead. The grid state is remembered here
+ * Series, standalone books and chapters open through the callbacks; an unavailable folder
+ * explains itself in a snackbar instead. The grid state is remembered here
  * (saved while the route is on the stack by the host's saveable-state provider).
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
@@ -96,7 +96,6 @@ fun LibraryScreen(
 
     val unavailableMessage = stringResource(R.string.series_unavailable_message)
     val pickAgain = stringResource(R.string.series_pick_again)
-    val openChapter = rememberChapterOpener(vm, snackbar, onOpenChapter)
 
     fun openTile(tile: SeriesSummary) {
         when {
@@ -104,7 +103,7 @@ fun LibraryScreen(
                 val result = snackbar.showSnackbar(unavailableMessage, actionLabel = pickAgain)
                 if (result == SnackbarResult.ActionPerformed) onPickFolder()
             }
-            tile.standalone -> tile.firstChapterUri?.let(openChapter)
+            tile.standalone -> tile.firstChapterUri?.let(onOpenChapter)
             else -> onOpenSeries(tile.uri)
         }
     }
@@ -113,7 +112,7 @@ fun LibraryScreen(
         modifier = modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
             LargeFlexibleTopAppBar(
-                title = { Text(stringResource(R.string.library_title)) },
+                title = { Text(stringResource(R.string.library_title), modifier = Modifier.testTag("library-title")) },
                 actions = {
                     IconButton(onClick = vm::rescan, modifier = Modifier.testTag("library-rescan")) {
                         if (scanning) {
@@ -177,7 +176,7 @@ fun LibraryScreen(
             }
             continueTarget?.let { target ->
                 item(key = "continue", span = { GridItemSpan(maxLineSpan) }) {
-                    ContinueCard(target, onClick = { openChapter(target.uri) })
+                    ContinueCard(target, onClick = { onOpenChapter(target.uri) })
                 }
             }
             if (series.isEmpty() && !scanning) {

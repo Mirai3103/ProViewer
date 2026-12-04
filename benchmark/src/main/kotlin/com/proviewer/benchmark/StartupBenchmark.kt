@@ -32,11 +32,12 @@ class StartupBenchmark {
         startActivityAndWait()
         // The first screen is the Library (its title is always composed; the engine version is the
         // last grid item and is not composed on a large library) or First run on an empty install.
+        // Tags are matched, not texts, so the check does not depend on the device language.
         val deadline = System.currentTimeMillis() + 5_000
         var shown = false
         while (!shown && System.currentTimeMillis() < deadline) {
-            shown = device.hasObject(By.pkg("com.proviewer.app").text("Library")) ||
-                device.hasObject(By.text("Read comics from your folder")) ||
+            shown = device.hasObject(By.res("library-title")) ||
+                device.hasObject(By.res("first-run-headline")) ||
                 device.hasObject(By.textStartsWith("ProViewer core "))
             if (!shown) Thread.sleep(100)
         }

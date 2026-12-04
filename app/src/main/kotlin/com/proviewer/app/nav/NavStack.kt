@@ -44,6 +44,12 @@ class NavStack(initial: List<Route>) {
         return true
     }
 
+    /** Replaces the top route with [r], keeping the routes below it (a reader moving to the next chapter). */
+    fun replaceTop(r: Route) {
+        check(entries.isNotEmpty()) { "NavStack is never empty" }
+        entries[entries.lastIndex] = r
+    }
+
     fun replaceAll(r: Route) {
         entries.clear()
         entries.add(r)

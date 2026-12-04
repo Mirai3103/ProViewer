@@ -2,6 +2,7 @@ package com.proviewer.app
 
 import androidx.activity.ComponentActivity
 import android.os.SystemClock
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -16,6 +17,9 @@ import com.proviewer.app.bench.ThermalGate
 import com.proviewer.app.bench.ThermalGuard
 import com.proviewer.app.bench.ThermalRefusalException
 import com.proviewer.app.bench.toJson
+import com.proviewer.app.reader.display.DisplaySettings
+import com.proviewer.app.reader.display.LocalReaderDisplay
+import com.proviewer.app.reader.display.ReaderDisplay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
@@ -56,8 +60,32 @@ class BenchmarkRunTest {
         }
     }
 
-    private fun fullRun(runner: BenchmarkRunner) {
-        composeRule.setContent { BenchmarkScreen(onBack = {}, runner = runner) }
+    /**
+     * The whole run with every display filter on and a dimmed window: the hosted reader must still
+     * draw, turn and finish every scenario, so the filter layer does not break the harness. The
+     * assertions are the ones of [full_run_produces_valid_json].
+     */
+    @Test
+    fun full_run_with_display_filters_completes() {
+        val guard = ThermalGuard(composeRule.activity)
+        try {
+            val display = ReaderDisplay(
+                DisplaySettings(
+                    followSystem = false, brightness = 0.05f, warm = true, warmStrength = 0.5f,
+                    invert = true, grayscale = true,
+                ),
+            ) {}
+            fullRun(BenchmarkRunner(composeRule.activity, scale = 0.25f, guard = guard), display)
+        } finally {
+            guard.close()
+        }
+    }
+
+    private fun fullRun(runner: BenchmarkRunner, display: ReaderDisplay? = null) {
+        composeRule.setContent {
+            val screen = @androidx.compose.runtime.Composable { BenchmarkScreen(onBack = {}, runner = runner) }
+            if (display == null) screen() else CompositionLocalProvider(LocalReaderDisplay provides display, screen)
+        }
 
         val runStartedMs = SystemClock.elapsedRealtime()
         composeRule.onNodeWithTag("bench-start").performClick()

@@ -10,7 +10,6 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
@@ -19,7 +18,6 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.proviewer.app.MainActivity
 import com.proviewer.app.ProViewerApp
-import com.proviewer.app.R
 import com.proviewer.app.TestCbzProvider
 import com.proviewer.app.TestTree
 import com.proviewer.app.library.db.ChapterEntity
@@ -45,7 +43,7 @@ import org.junit.runner.RunWith
 /**
  * Library and series screens end to end against the debug fixture tree: natural order, opening a
  * chapter, position saved and continued, restore after (simulated) process death, image-folder
- * message, mark unread and scroll kept across the reader. The DB is prepared and scanned BEFORE
+ * chapters, mark unread and scroll kept across the reader. The DB is prepared and scanned BEFORE
  * the Activity launches (a `createAndroidComposeRule` would launch it first).
  */
 @RunWith(AndroidJUnit4::class)
@@ -152,23 +150,19 @@ class LibraryFlowTest {
     }
 
     @Test
-    fun series_start_button_on_an_image_folder_shows_the_message() {
-        insertSeries("Zine", kind = ChapterKind.ImageFolder)
+    fun series_start_button_opens_an_image_folder_chapter() {
+        TestTree.mutate { addJpeg("Zine/Chapter 1/01.jpg", TestTree.PAGE_COLORS[0]); addJpeg("Zine/Chapter 1/02.jpg", TestTree.PAGE_COLORS[1]) }
+        runBlocking {
+            app.scanner.requestScan()
+            app.scanner.awaitIdle()
+        }
         launch()
         waitForTag("series-Zine")
         composeRule.onNodeWithTag("series-Zine").performClick()
         waitForTag("series-continue")
         composeRule.onNodeWithTag("series-continue").performClick()
-        val message = context.getString(R.string.image_folders_next_update)
-        composeRule.waitUntil(10_000) {
-            composeRule.onAllNodes(androidx.compose.ui.test.hasText(message)).fetchSemanticsNodes().isNotEmpty()
-        }
-        // No Reader route was pushed and nothing is opening.
-        var top: Any? = null
-        scenario!!.onActivity { top = it.navViewModel.nav!!.top }
-        assertEquals(com.proviewer.app.nav.Route.Series(seriesUriOf("Zine")), top)
-        assertNull(readerVm().state)
-        assertEquals(0, count("opening-indicator"))
+        awaitReading(readerVm())
+        assertEquals(2, readerVm().state!!.count)
     }
 
     @Test
@@ -248,16 +242,14 @@ class LibraryFlowTest {
     }
 
     @Test
-    fun image_folder_chapter_shows_message() {
+    fun image_folder_chapter_opens() {
         launch()
         waitForTag("series-Loose Pics")
         composeRule.onNodeWithTag("series-Loose Pics").performClick()
-        val message = context.getString(R.string.image_folders_next_update)
-        composeRule.waitUntil(10_000) {
-            composeRule.onAllNodes(androidx.compose.ui.test.hasText(message)).fetchSemanticsNodes().isNotEmpty()
-        }
-        composeRule.onNodeWithText(message).assertIsDisplayed()
-        assertEquals(0, count("reader-root"))
+        val vm = readerVm()
+        awaitReading(vm)
+        assertEquals(3, vm.state!!.count)
+        waitForTag("reader-root")
     }
 
     @Test
@@ -284,7 +276,7 @@ class LibraryFlowTest {
     fun mark_unread_resets() {
         val uri = chapterUri("Alpha", "Chapter 1")
         runBlocking {
-            progressDao.upsertKeepingRead(uri, "Chapter 1", 5, null, reachedEnd = true, updatedAt = 10L)
+            progressDao.upsertKeepingRead(uri, "Chapter 1", 5, null, reachedEnd = true, updatedAt = 10L, pageCount = null)
         }
         launch()
         waitForTag("series-Alpha")

@@ -84,7 +84,7 @@ Build an Android comic/manga reader with the ambition of being a **"Perfect View
 
 - minSdk **29**; build **arm64-v8a** only (+ x86_64 for emulator during dev).
 - Cargo workspace `core/` + Gradle `app/`.
-- v1 formats: **image folders, CBZ/ZIP; JPEG/PNG/WebP**. Deferred: RAR/CBR, 7z, AVIF, PDF.
+- v1 formats: **image folders (via SAF, Phase 4b), CBZ/ZIP; JPEG/PNG/WebP**. Deferred: RAR/CBR, 7z, AVIF, PDF.
 - v1 reading modes: single page LTR/RTL; vertical scroll for Webtoon (vertical tiling); two-page with double-spread splitting; zoom/pan; fit modes (width, height, fit).
 - v1 persistence: remember reading position, basic library, basic brightness/color settings.
 - Sharpening shaders (Anime4K/FSR), `wgpu`: **deferred**, built only when benchmarks demand them. (`AHardwareBuffer` is evaluated in Phase 2 — see §5 "Bitmap upload".)
@@ -113,7 +113,7 @@ Each phase has its **own plan** and **one approval point** from the owner before
 | **1 — Engine MVP** | Open folder/CBZ, decode JPEG/PNG/WebP, linear-light resize, tile API, LRU cache, prefetch/cancel, input limits (dimensions, zip bombs), natural sort of entry names. Runs via CLI/tests on desktop | Rust tests + benches green; codec comparison (incl. platform decoder baseline) done; fuzz targets for archive + decode run clean for a fixed time budget; decode/resize/cache numbers |
 | **2 — Reader MVP** | Open files via SAF (incl. non-seekable fd fallback), single-page LTR/RTL reading, zoom/pan, fit modes, wired to the engine; bitmap upload strategy chosen by measurement | Functional on the emulator (reads a real CBZ there; D2). The real-device benchmark run is an owner checkpoint (D1) — a budget miss found there is fixed in a later round |
 | **3 — Webtoon + two-page** | Vertical scroll with tiling, two-page mode, spread splitting | Long Webtoon scrolls with no dropped frames; tile/bitmap byte cap enforced and tested (E3) |
-| **4 — Persistence & library** | 4a: library, scanner, position (done); 4b: image folders, per-series settings, display, next chapter | Quit/reopen returns to the correct position; library usable (4a, emulator-verified; real process death is an owner checkpoint, test seam only); image-folder chapter reads, settings and display persist (4b) |
+| **4 — Persistence & library** | 4a: library, scanner, position (done); 4b: image folders, per-series settings, display, next chapter (done) | Quit/reopen returns to the correct position; library usable (4a, emulator-verified; real process death is an owner checkpoint, test seam only); image-folder chapter reads, settings and display persist (4b) |
 | **5 — Release prep** | Material You, predictive back, tablet/foldable, release signing, privacy policy, paid/Play Billing decision, store listing | Release AAB passes Play pre-launch checks |
 | **Later** | RAR/7z/AVIF/PDF; sharpening shaders; optional `wgpu` renderer per device; old-device support | Each item gets its own brainstorm |
 

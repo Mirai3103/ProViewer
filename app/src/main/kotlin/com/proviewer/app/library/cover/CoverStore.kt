@@ -11,6 +11,7 @@ import com.proviewer.app.engine.PageRenderer
 import com.proviewer.app.engine.UploadStrategy
 import com.proviewer.app.library.db.LibraryDao
 import com.proviewer.app.library.scan.ChapterKind
+import com.proviewer.app.open.openImageFolder
 import com.proviewer.app.reader.FitMode
 import com.proviewer.app.reader.PageRegion
 import com.proviewer.app.reader.fitSize
@@ -48,7 +49,8 @@ data class CoverRequest(
 /**
  * Cover thumbnails cached as WEBP files under `cacheDir/covers`, named
  * `<sha1(source uri)>-<size>-<mtime>-<bucket>.webp`. The source is the series' cover image when it
- * has one, else page 0 of the first archive chapter (opened by fd, never copied).
+ * has one, else page 0 of the first chapter (an archive opened by fd, or an image folder read through the
+ * engine's entry reader; never copied).
  *
  * A single [Mutex] is held across the whole lookup, render and write of one [cover] call (and
  * across [invalidate]'s deletions), so at most one cover is in flight: concurrent identical
@@ -124,7 +126,7 @@ class CoverStore(
 
     private suspend fun coverOnIo(r: CoverRequest): File? {
         val imageUri = r.coverImageUri
-        val source = imageUri ?: r.chapterUri?.takeIf { r.kind == ChapterKind.Archive } ?: return null
+        val source = imageUri ?: r.chapterUri?.takeIf { r.kind != null } ?: return null
         drainInvalidations()
         val bucket = (r.widthPx.coerceAtLeast(1) + BUCKET - 1) / BUCKET * BUCKET
         val prefix = "${sha1(source)}-"
@@ -134,7 +136,7 @@ class CoverStore(
         val target = File(dir, name)
         if (target.isFile && target.length() > 0) return target
 
-        val bitmap = (if (imageUri != null) decodeImage(imageUri, bucket) else renderArchive(source, bucket))
+        val bitmap = (if (imageUri != null) decodeImage(imageUri, bucket) else renderChapter(source, r.kind, bucket))
             ?: return null
         try {
             val tmp = File(dir, "$name.${UUID.randomUUID()}.tmp")
@@ -173,9 +175,13 @@ class CoverStore(
         }
     }
 
-    /** Page 0 of the archive at [uri], rendered fitted into the bucket; null when not seekable. */
-    private suspend fun renderArchive(uri: String, bucket: Int): Bitmap? {
-        val book = openFd(Uri.parse(uri)) ?: return null
+    /**
+     * Page 0 of the chapter at [uri] (an archive by fd, or an image folder through the engine's
+     * entry reader), rendered fitted into the bucket; null when an archive is not seekable.
+     */
+    private suspend fun renderChapter(uri: String, kind: ChapterKind?, bucket: Int): Bitmap? {
+        val book = (if (kind == ChapterKind.ImageFolder) openFolder(Uri.parse(uri)) else openFd(Uri.parse(uri)))
+            ?: return null
         try {
             dao.setPageCount(uri, book.pageCount)
             val info = book.pageInfo(0)
@@ -190,6 +196,9 @@ class CoverStore(
             book.close()
         }
     }
+
+    private fun openFolder(uri: Uri): NativeBook =
+        NativeBook(openImageFolder(context.contentResolver, engine, uri, ""), copiedFile = null)
 
     /** Opens the archive through its fd; null when the provider has no fd or it is not seekable. */
     private fun openFd(uri: Uri): NativeBook? {

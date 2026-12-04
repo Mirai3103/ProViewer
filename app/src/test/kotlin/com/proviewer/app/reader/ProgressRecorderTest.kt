@@ -120,4 +120,13 @@ class ProgressRecorderTest {
         assertEquals(listOf(1, 2), dao.upserts.map { it.page })
         assertNotNull(dao.rows["k"])
     }
+
+    @Test
+    fun page_count_is_written() = runTest {
+        val dao = FakeProgressDao()
+        val r = recorder(dao)
+        r.record(update(page = 4))
+        advanceUntilIdle()
+        assertEquals(20, dao.rows.getValue("k").pageCount)
+    }
 }

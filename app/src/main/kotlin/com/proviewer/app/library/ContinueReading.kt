@@ -22,18 +22,21 @@ data class ContinueTarget(
  * The Continue-reading choice (spec 5.4): the chapter with the latest position at that page, or
  * the start of the next chapter of its series when that page is the chapter's last one (nothing
  * when it was the last chapter). Uses the position, never the read flag. [chapter] is null for a
- * loose file, which continues at its saved page under the title kept with the progress.
+ * loose file, which continues at its saved page under the title kept with the progress. The page
+ * count is the chapter's, else the one stored with the progress (a loose file has no chapter row);
+ * a finished loose file is hidden. Nothing is offered while the chapter's root is unavailable.
  */
 fun continueTarget(
     latest: ProgressEntity?,
     chapter: ChapterEntity?,
     seriesTitle: String?,
     next: ChapterEntity?,
+    rootAvailable: Boolean = true,
 ): ContinueTarget? {
-    if (latest == null) return null
-    val count = chapter?.pageCount
-    if (chapter != null && count != null && latest.page >= count - 1) {
-        return next?.let { ContinueTarget(it.uri, it.title, seriesTitle, 0, it.pageCount) }
+    if (latest == null || !rootAvailable) return null
+    val count = chapter?.pageCount ?: latest.pageCount
+    if (count != null && latest.page >= count - 1) {
+        return if (chapter != null) next?.let { ContinueTarget(it.uri, it.title, seriesTitle, 0, it.pageCount) } else null
     }
     return ContinueTarget(latest.uri, chapter?.title ?: latest.title, seriesTitle, latest.page, count)
 }

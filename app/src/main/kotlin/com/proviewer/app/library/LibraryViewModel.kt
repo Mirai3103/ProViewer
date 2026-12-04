@@ -61,7 +61,10 @@ class LibraryViewModel(private val app: ProViewerApp) : ViewModel() {
             val chapter = libraryDao.chapter(latest.uri)
             val series = chapter?.let { libraryDao.series(it.seriesUri).first() }
             val next = chapter?.let { libraryDao.nextChapter(it.seriesUri, it.ordinal) }
-            continueTarget(latest, chapter, series?.title?.takeUnless { series.standalone }, next)
+            continueTarget(
+                latest, chapter, series?.title?.takeUnless { series.standalone }, next,
+                rootAvailable = series?.rootAvailable ?: true,
+            )
         }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), null)

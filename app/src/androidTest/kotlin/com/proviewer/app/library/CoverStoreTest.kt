@@ -9,6 +9,7 @@ import com.proviewer.app.TestTree
 import com.proviewer.app.library.cover.CoverRequest
 import com.proviewer.app.library.cover.CoverStore
 import com.proviewer.app.library.db.RootEntity
+import com.proviewer.app.library.scan.ChapterKind
 import com.proviewer.app.library.scan.LibraryScanner
 import com.proviewer.app.library.scan.SafTree
 import kotlinx.coroutines.CoroutineScope
@@ -148,10 +149,21 @@ class CoverStoreTest {
     }
 
     @Test
-    fun image_folder_without_cover_image_yields_null() = runBlocking {
+    fun cover_of_image_folder_chapter() = runBlocking {
         val req = requestFor("Loose Pics")
         assertNull(req.coverImageUri)
-        assertNull(store.cover(req))
+        assertEquals(ChapterKind.ImageFolder, req.kind)
+        val file = store.cover(req)
+        assertNotNull(file)
+        val bmp = BitmapFactory.decodeFile(file!!.path)
+        val px = bmp.getPixel(bmp.width / 2, bmp.height / 2)
+        val want = TestTree.PAGE_COLORS[0]
+        for (shift in intArrayOf(16, 8, 0)) {
+            val d = abs(((px shr shift) and 0xFF) - ((want shr shift) and 0xFF))
+            assertTrue("channel shift $shift off by $d", d <= 8)
+        }
+        bmp.recycle()
+        assertEquals(3, dao.chapter(req.chapterUri!!)!!.pageCount)
     }
 
     @Test

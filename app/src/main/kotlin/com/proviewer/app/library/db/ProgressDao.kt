@@ -50,7 +50,8 @@ abstract class ProgressDao {
 
     /**
      * Writes a reading position in one transaction: the stored read flag is kept and set when
-     * [reachedEnd], so a concurrent mark-unread cannot be overwritten with a stale flag.
+     * [reachedEnd], so a concurrent mark-unread cannot be overwritten with a stale flag. The
+     * [pageCount] lets Continue reading decide "finished" for a loose file (it has no chapter row).
      */
     @Transaction
     open suspend fun upsertKeepingRead(
@@ -60,12 +61,14 @@ abstract class ProgressDao {
         webtoonFraction: Float?,
         reachedEnd: Boolean,
         updatedAt: Long,
+        pageCount: Int?,
     ) {
-        val previousRead = get(uri)?.read == true
+        val previous = get(uri)
         upsert(
             ProgressEntity(
                 uri = uri, title = title, page = page, webtoonFraction = webtoonFraction,
-                read = previousRead || reachedEnd, updatedAt = updatedAt,
+                read = previous?.read == true || reachedEnd, updatedAt = updatedAt,
+                pageCount = pageCount ?: previous?.pageCount,
             ),
         )
     }

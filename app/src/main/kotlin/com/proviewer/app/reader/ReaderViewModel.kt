@@ -49,6 +49,8 @@ data class ReaderState(
     val unit: Int = 0,
     /** True while the strip detection is still running (no window update happens before it). */
     val detecting: Boolean = false,
+    /** The chapter edge panel shown over the pages, or null. */
+    val edgePanel: EdgePanel? = null,
 )
 
 /**
@@ -139,6 +141,28 @@ class ReaderViewModel : ViewModel() {
     private var progressKey: String? = null
     private var progressSink: ProgressSink? = null
 
+    /** Where setting changes are stored (and what a reset restores); null stores nothing. */
+    private var binding: SettingsBinding? = null
+
+    /**
+     * The chapters around the open book, or null for a standalone book or a loose file (then no
+     * edge panel ever shows). Snapshot state: the panel reads it.
+     */
+    var neighbors: ChapterNeighbors? by mutableStateOf(null)
+        private set
+
+    /**
+     * The chapter the reader asked to move to (a second step at an edge, or the panel button).
+     * Snapshot state, like [openedPending]: the host consumes it ([consumeChapterRequest]) and
+     * replaces the reader route, so a request that arrives during a rotation is still served.
+     */
+    var chapterRequest: ChapterRef? by mutableStateOf(null)
+        private set
+
+    /** The Webtoon column's live edge flags (from [onWebtoonEdges]): the top / the bottom is shown. */
+    private var webtoonAtStart = false
+    private var webtoonAtEnd = false
+
     /**
      * The saved Webtoon offset (fraction of [startPage]'s height) still to be applied when the
      * Webtoon session is created, or null. Dropped once applied and when the reader moves to
@@ -185,17 +209,18 @@ class ReaderViewModel : ViewModel() {
 
     /**
      * Opens [uri] through [opener] (which must hold the application context, never an Activity),
-     * starts reading at the position [positionFor] resolves for the book's page count (it may
-     * suspend, e.g. a database read) and attaches it on success; positions are then reported to
-     * [sink] under [progressKey]. A newer [open] or [cancelOpen] cancels the one in flight; a book
-     * whose open completed just as it was cancelled is closed.
+     * starts reading with the [OpenPlan] [prepare] resolves for the book's page count (position,
+     * effective settings and their binding; it may suspend, e.g. database reads) and attaches it
+     * on success; positions are then reported to [sink] under [progressKey]. A newer [open] or
+     * [cancelOpen] cancels the one in flight; a book whose open completed just as it was cancelled
+     * is closed.
      */
     fun open(
         opener: BookOpener,
         uri: Uri,
         progressKey: String,
         persistGrant: Boolean,
-        positionFor: suspend (pageCount: Int) -> StartPosition,
+        prepare: suspend (pageCount: Int) -> OpenPlan,
         sink: ProgressSink,
     ) {
         openJob?.cancel()
@@ -216,17 +241,25 @@ class ReaderViewModel : ViewModel() {
             }
             when (result) {
                 is OpenResult.Opened -> {
-                    val start = try {
-                        positionFor(result.book.pageCount)
+                    val plan = try {
+                        prepare(result.book.pageCount)
                     } catch (e: CancellationException) {
                         CoroutineScope(Dispatchers.IO).launch { result.book.closeAsync() }
                         throw e
                     } catch (e: Exception) {
-                        Log.w(TAG, "start position lookup failed", e)
-                        StartPosition.Start
+                        Log.w(TAG, "open plan lookup failed", e)
+                        OpenPlan(StartPosition.Start)
                     }
-                    // No suspension between the position and attach: the book cannot be dropped.
-                    attach(result, start = start, progressKey = progressKey, sink = sink)
+                    // No suspension between the plan and attach: the book cannot be dropped.
+                    attach(
+                        result,
+                        start = plan.start,
+                        progressKey = progressKey,
+                        sink = sink,
+                        settings = plan.settings,
+                        binding = plan.binding,
+                        neighbors = plan.neighbors,
+                    )
                     openedPending = true
                 }
                 is OpenResult.Failed -> openError = result.reason
@@ -273,6 +306,11 @@ class ReaderViewModel : ViewModel() {
      * the book). While [progressKey] and [sink] are both set, the reading position is reported to
      * [sink] under that key: on every page change in the paged layouts and when a Webtoon scroll
      * settles ([onWebtoonSettled]). With either null nothing is recorded.
+     *
+     * The reader starts with [settings] (layout choice, direction, fit, split and shift). While a
+     * [binding] is set, every later change of one of them is stored through its sink under its key
+     * (only that field), and [resetSettings] restores the binding's defaults. Without a binding
+     * nothing is stored. [neighbors] are the chapters around the book, null without chapter navigation.
      */
     fun attach(
         opened: OpenResult.Opened,
@@ -280,12 +318,17 @@ class ReaderViewModel : ViewModel() {
         start: StartPosition = StartPosition.Start,
         progressKey: String? = null,
         sink: ProgressSink? = null,
+        settings: ReadingSettings = ReadingSettings.Default,
+        binding: SettingsBinding? = null,
+        neighbors: ChapterNeighbors? = null,
     ) {
         releaseResources()
         val book = opened.book
         val clampedStart = start.page.coerceIn(0, (book.pageCount - 1).coerceAtLeast(0))
         this.progressKey = progressKey
         this.progressSink = sink
+        this.binding = binding
+        this.neighbors = neighbors
         startPage = clampedStart
         restoreFraction = if (clampedStart == start.page) start.webtoonFraction else null
         lastWebtoon = WebtoonReport(clampedStart, restoreFraction ?: 0f, atEnd = false)
@@ -311,12 +354,15 @@ class ReaderViewModel : ViewModel() {
             title = opened.title,
             page = clampedStart,
             count = book.pageCount,
-            direction = Direction.Ltr,
-            fitMode = FitMode.Screen,
+            direction = settings.direction,
+            fitMode = settings.fit,
             overlayVisible = false,
+            layoutChoice = settings.layout,
+            split = settings.split,
+            shift = settings.shift,
             // While the detection is running the reader shows the Single layout's loading state;
             // Auto re-resolves (Webtoon for a strip, else by orientation) once it has finished.
-            layout = resolvedLayout(LayoutChoice.Auto),
+            layout = resolvedLayout(settings.layout),
             detecting = true,
         )
         recomputeUnits()
@@ -402,10 +448,23 @@ class ReaderViewModel : ViewModel() {
         // At the bottom of the column the chapter is finished: saved at its last page without an
         // offset (so it reopens at page 1), whichever page happens to be at the viewport's top.
         if (atEnd) {
-            sink.record(ProgressUpdate(key, s.title, (s.count - 1).coerceAtLeast(0), s.count, null, true))
+            recordFinished()
         } else {
             sink.record(ProgressUpdate(key, s.title, page, s.count, fraction, false))
         }
+    }
+
+    /**
+     * Reports the chapter as finished (saved at its last page, read) to the sink. Also called right
+     * before moving on to the next chapter: that must not depend on the Webtoon settle delay or the
+     * paged position recording, which the chapter change cuts short. A no-op without a progress key
+     * and sink.
+     */
+    private fun recordFinished() {
+        val key = progressKey ?: return
+        val sink = progressSink ?: return
+        val s = state ?: return
+        sink.record(ProgressUpdate(key, s.title, (s.count - 1).coerceAtLeast(0), s.count, null, true))
     }
 
     /**
@@ -422,7 +481,7 @@ class ReaderViewModel : ViewModel() {
         if (clamped == s.page && unit == s.unit) return
         if (unit != s.unit) movingForward = unit > s.unit
         dropRestore()
-        state = s.copy(page = clamped, unit = unit)
+        state = s.copy(page = clamped, unit = unit, edgePanel = if (unit != s.unit) null else s.edgePanel)
         scheduleWindowUpdate()
     }
 
@@ -441,7 +500,7 @@ class ReaderViewModel : ViewModel() {
         if (unit == s.unit) return
         movingForward = unit > s.unit
         dropRestore()
-        state = s.copy(unit = unit, page = target.parts.first().page)
+        state = s.copy(unit = unit, page = target.parts.first().page, edgePanel = null)
         scheduleWindowUpdate()
     }
 
@@ -465,16 +524,97 @@ class ReaderViewModel : ViewModel() {
     internal var settledPage: Int? = null
         private set
 
-    /** Turns to the next unit; in Webtoon, scrolls one tap page down instead. */
-    fun next() {
+    /**
+     * Turns to the next unit; in Webtoon, scrolls one tap page down instead. At the last unit (the
+     * bottom of the column) it is an edge step first ([edgeStep]); [repeat] marks a held key's
+     * repeat, which never leaves the chapter.
+     */
+    fun next(repeat: Boolean = false) {
+        if (applyEdgeStep(forward = true, repeat)) return
         if (emitWebtoonCommand(WebtoonCommand.Page(+1))) return
         moveUnit(+1)
     }
 
-    /** Turns to the previous unit; in Webtoon, scrolls one tap page up instead. */
-    fun previous() {
+    /** Turns to the previous unit; in Webtoon, scrolls one tap page up instead; edge step at the first unit. */
+    fun previous(repeat: Boolean = false) {
+        if (applyEdgeStep(forward = false, repeat)) return
         if (emitWebtoonCommand(WebtoonCommand.Page(-1))) return
         moveUnit(-1)
+    }
+
+    /**
+     * A pull past a chapter edge (the pager overscroll or the Webtoon drag): the edge step only,
+     * never a page turn. Returns whether the step was consumed (a panel shown or hidden, or a
+     * chapter change requested); false while the reader does not count as at that edge yet (the
+     * pager's unit only moves on settle), so the gesture offers the pull again. [atEdge] is the
+     * Webtoon drag's hint that its clamp just stopped the scroll at the column's edge in the pull's
+     * direction: the edge counts as shown for this step even when the viewport's asynchronous edge
+     * flags ([onWebtoonEdges]) have not caught up.
+     */
+    fun onEdgePull(forward: Boolean, atEdge: Boolean = false): Boolean =
+        applyEdgeStep(forward, repeat = false, atEdge = atEdge)
+
+    /**
+     * The Webtoon viewport live edge flags: the top / the bottom of the column is shown. Leaving
+     * an edge hides that edge panel.
+     */
+    fun onWebtoonEdges(atStart: Boolean, atEnd: Boolean) {
+        webtoonAtStart = atStart
+        webtoonAtEnd = atEnd
+        val s = state ?: return
+        val stale = (!atStart && s.edgePanel == EdgePanel.Start) || (!atEnd && s.edgePanel == EdgePanel.End)
+        if (stale) state = s.copy(edgePanel = null)
+    }
+
+    /**
+     * The panel button: asks the host to open the [forward] (next) or previous chapter, when there
+     * is one. Moving on to the next chapter first records this one as finished ([recordFinished]).
+     */
+    fun openNeighbor(forward: Boolean) {
+        val n = neighbors ?: return
+        val target = (if (forward) n.next else n.previous) ?: return
+        if (forward) recordFinished()
+        chapterRequest = target
+    }
+
+    /** Takes the pending [chapterRequest] (null when there is none). */
+    fun consumeChapterRequest(): ChapterRef? {
+        val request = chapterRequest
+        chapterRequest = null
+        return request
+    }
+
+    /**
+     * Runs the edge step of one page turn; true when it consumed the turn. The first / last unit
+     * (or the Webtoon column top / bottom) is the edge; while the layout is not settled there is none.
+     * [atEdge] (Webtoon only, see [onEdgePull]) counts the edge in the [forward] direction as shown.
+     */
+    private fun applyEdgeStep(forward: Boolean, repeat: Boolean, atEdge: Boolean = false): Boolean {
+        val s = state ?: return false
+        if (neighbors == null || s.detecting) return false
+        val atFirst: Boolean
+        val atLast: Boolean
+        if (s.layout == Layout.Webtoon) {
+            if (webtoon == null) return false
+            atFirst = webtoonAtStart || (atEdge && !forward)
+            atLast = webtoonAtEnd || (atEdge && forward)
+        } else {
+            if (units.isEmpty()) return false
+            atFirst = s.unit == 0
+            atLast = s.unit == units.lastIndex
+        }
+        return when (val outcome = edgeStep(s.edgePanel, forward, atFirst, atLast, neighbors, repeat)) {
+            EdgeOutcome.None -> false
+            is EdgeOutcome.Show -> {
+                state = s.copy(edgePanel = outcome.panel)
+                true
+            }
+            is EdgeOutcome.Open -> {
+                if (forward) recordFinished()
+                chapterRequest = outcome.target
+                true
+            }
+        }
     }
 
     private fun moveUnit(delta: Int) {
@@ -483,7 +623,7 @@ class ReaderViewModel : ViewModel() {
         val targetUnit = units.getOrNull(target) ?: return
         movingForward = delta > 0
         dropRestore()
-        state = s.copy(unit = target, page = targetUnit.parts.first().page)
+        state = s.copy(unit = target, page = targetUnit.parts.first().page, edgePanel = null)
         scheduleWindowUpdate()
     }
 
@@ -518,8 +658,9 @@ class ReaderViewModel : ViewModel() {
     fun setLayoutChoice(c: LayoutChoice) {
         val s = state ?: return
         if (s.layoutChoice == c) return
-        state = s.copy(layoutChoice = c, layout = resolvedLayout(c))
+        state = s.copy(layoutChoice = c, layout = resolvedLayout(c), edgePanel = null)
         recomputeUnits()
+        store(SettingChange.Layout(c))
     }
 
     /** Sets the split choice (Single only) and rebuilds the units, keeping the book page. */
@@ -528,6 +669,7 @@ class ReaderViewModel : ViewModel() {
         if (s.split == c) return
         state = s.copy(split = c)
         recomputeUnits()
+        store(SettingChange.Split(c))
     }
 
     /** Sets the two-page shift (the opening pair only) and rebuilds the units, keeping the book page. */
@@ -536,6 +678,7 @@ class ReaderViewModel : ViewModel() {
         if (s.shift == on) return
         state = s.copy(shift = on)
         recomputeUnits()
+        store(SettingChange.Shift(on))
     }
 
     fun setDirection(d: Direction) {
@@ -543,6 +686,7 @@ class ReaderViewModel : ViewModel() {
         if (s.direction == d) return
         state = s.copy(direction = d)
         recomputeUnits()
+        store(SettingChange.Dir(d))
     }
 
     fun setFitMode(m: FitMode) {
@@ -550,6 +694,36 @@ class ReaderViewModel : ViewModel() {
         if (s.fitMode == m) return
         state = s.copy(fitMode = m)
         scheduleWindowUpdate()
+        store(SettingChange.Fit(m))
+    }
+
+    /** True while the open book's settings are stored under a key, so [resetSettings] has something to restore. */
+    val canResetSettings: Boolean get() = binding != null
+
+    /**
+     * Applies the binding's defaults to the reader (units rebuilt, the book page kept) and clears
+     * the stored overrides of the binding's key. A no-op without a binding.
+     */
+    fun resetSettings() {
+        val b = binding ?: return
+        val s = state ?: return
+        val d = b.defaults
+        state = s.copy(
+            layoutChoice = d.layout,
+            layout = resolvedLayout(d.layout),
+            direction = d.direction,
+            fitMode = d.fit,
+            split = d.split,
+            shift = d.shift,
+        )
+        recomputeUnits()
+        b.sink.reset(b.key)
+    }
+
+    /** Stores [change] as an override of the bound key (a no-op without a binding). */
+    private fun store(change: SettingChange) {
+        val b = binding ?: return
+        b.sink.override(b.key, change)
     }
 
     fun toggleOverlay() {
@@ -616,7 +790,16 @@ class ReaderViewModel : ViewModel() {
         // batch lands), not just on the first unit of the book page.
         val unit = unitIndexKeeping(built, units.getOrNull(s.unit), s.page).coerceAtLeast(0)
         if (built != units) units = built
-        if (unit != s.unit) state = s.copy(unit = unit)
+        // A rebuild that moves the unit, or leaves it off the panel's edge, hides the edge panel
+        // (Webtoon's panel follows the column edges instead, see onWebtoonEdges).
+        val panel = s.edgePanel?.takeIf { p ->
+            unit == s.unit && (
+                s.layout == Layout.Webtoon ||
+                    (p == EdgePanel.End && unit == built.lastIndex) ||
+                    (p == EdgePanel.Start && unit == 0)
+                )
+        }
+        if (unit != s.unit || panel != s.edgePanel) state = s.copy(unit = unit, edgePanel = panel)
         syncWebtoon()
         scheduleWindowUpdate()
     }
@@ -735,6 +918,8 @@ class ReaderViewModel : ViewModel() {
     private fun closeWebtoon() {
         val session = webtoon
         webtoon = null
+        webtoonAtStart = false
+        webtoonAtEnd = false
         session?.close()
     }
 
@@ -750,6 +935,9 @@ class ReaderViewModel : ViewModel() {
         recordJob = null
         progressKey = null
         progressSink = null
+        binding = null
+        neighbors = null
+        chapterRequest = null
         restoreFraction = null
         lastWebtoon = null
         isStrip = null

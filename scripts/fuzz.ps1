@@ -1,5 +1,5 @@
 # Fuzz one engine target inside the dedicated WSL distro `proviewer`.
-# Usage: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/fuzz.ps1 -Target <archive|decode> [-Seconds 900] [-LogFile <path>]
+# Usage: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/fuzz.ps1 -Target <archive|decode|external> [-Seconds 900] [-LogFile <path>]
 #
 # Preflight only: this script installs and configures nothing. The distro is set up beforehand with
 # docs/dev/wsl-proviewer-setup.md. Source stays in this (Windows) repo, reached through /mnt/e; the cargo build
@@ -7,7 +7,7 @@
 # Exit code: 0 when libFuzzer finishes without findings, non-zero on a crash (the artifact path is printed) or any failure.
 # Removal, if ever needed: wsl --unregister proviewer   (deletes the distro and its disk)
 param(
-    [ValidateSet('archive', 'decode')][string]$Target,
+    [ValidateSet('archive', 'decode', 'external')][string]$Target,
     [int]$Seconds = 900,
     [string]$LogFile = '',
     [switch]$SelfTest
@@ -52,7 +52,7 @@ function Invoke-SelfTest {
 }
 
 if ($SelfTest) { exit (Invoke-SelfTest) }
-if (-not $Target) { Write-Host 'usage: fuzz.ps1 -Target <archive|decode> [-Seconds 900] [-LogFile <path>]'; exit 1 }
+if (-not $Target) { Write-Host 'usage: fuzz.ps1 -Target <archive|decode|external> [-Seconds 900] [-LogFile <path>]'; exit 1 }
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $notReady = "WSL distro 'proviewer' not ready - see docs/dev/wsl-proviewer-setup.md"
 

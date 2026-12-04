@@ -45,8 +45,10 @@ import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.proviewer.app.engine.TileSource
+import com.proviewer.app.reader.EDGE_PULL_DP
 import com.proviewer.app.reader.ImageBudget
 import com.proviewer.app.reader.ReaderProbe
 import com.proviewer.app.reader.ReaderViewModel
@@ -108,6 +110,9 @@ private const val MIN_FLING_VELOCITY = 50f
 
 /** The reason a page whose size probe failed shows under its "Page n" label. */
 private const val PROBE_FAILED_REASON = "size probe failed"
+
+/** The scroll offset (1x px) within which the column's top counts as shown. */
+private const val EDGE_EPSILON = 0.5
 
 /** The viewport's background while no tile covers an area, and the error placeholder colour. */
 private val PLACEHOLDER_COLOR = Color(0xFF111111)
@@ -536,6 +541,16 @@ fun WebtoonViewport(
                 }
         }
 
+        // Whether the column's top / bottom is shown, for the chapter edge panels.
+        launch {
+            snapshotFlow {
+                val max = session.layout.maxScroll(session.zoom)
+                (session.scrollY <= EDGE_EPSILON) to (session.scrollY >= max - 1.0)
+            }
+                .distinctUntilChanged()
+                .collect { (atStart, atEnd) -> vm.onWebtoonEdges(atStart, atEnd) }
+        }
+
         // The reader's page turns (taps, volume keys, slider) as scroll commands.
         launch {
             vm.webtoonCommands.collect { command ->
@@ -604,6 +619,12 @@ fun WebtoonViewport(
                     // a tap (a real finger jitters a few px between down and up).
                     var dragging = false
                     var slopTravel = Offset.Zero
+                    // The drag distance (screen px) the clamp removed at a column edge, and whether
+                    // the reader consumed it as an edge pull (once per gesture; a pull it did not
+                    // consume is offered again on the next clamped frame).
+                    var edgePull = 0f
+                    var edgePullFired = false
+                    val edgePullPx = EDGE_PULL_DP.dp.toPx()
                     val touchSlop = viewConfiguration.touchSlop
                     while (true) {
                         val event = awaitPointerEvent()
@@ -651,8 +672,22 @@ fun WebtoonViewport(
                                     if (!pinchLatched) {
                                         // Drag scrolls 1:1 (divided by the zoom); horizontal drags
                                         // pan while zoomed (the pan range collapses to zero at 1x).
-                                        session.scrollY = (session.scrollY - drag.y / session.zoom)
-                                            .coerceIn(0.0, session.layout.maxScroll(session.zoom))
+                                        val wanted = session.scrollY - drag.y / session.zoom
+                                        val clamped = wanted.coerceIn(0.0, session.layout.maxScroll(session.zoom))
+                                        session.scrollY = clamped
+                                        // What the clamp removed is a pull past the column's edge: toward
+                                        // the bottom (the finger moved up) is forward.
+                                        val removed = ((wanted - clamped) * session.zoom).toFloat()
+                                        // Accumulated over the gesture (frames the clamp leaves alone add
+                                        // nothing); a pull the other way starts over, as in the pager.
+                                        if (removed != 0f) {
+                                            edgePull = if (edgePull != 0f && (edgePull > 0f) != (removed > 0f)) removed else edgePull + removed
+                                        }
+                                        // Offered only on a frame the clamp stopped, so this frame's scroll
+                                        // is at that edge whatever the async edge flags say yet (atEdge).
+                                        if (!edgePullFired && removed != 0f && abs(edgePull) >= edgePullPx) {
+                                            edgePullFired = vm.onEdgePull(forward = edgePull > 0f, atEdge = true)
+                                        }
                                         val maxPan = session.layout.viewW * (session.zoom - 1f)
                                         session.panX = (session.panX - drag.x).coerceIn(0f, maxPan)
                                     }

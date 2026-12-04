@@ -19,6 +19,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -34,11 +37,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.proviewer.app.R
 import com.proviewer.app.library.db.RootEntity
+import com.proviewer.app.reader.Direction
+import com.proviewer.app.reader.FitMode
+import com.proviewer.app.reader.LayoutChoice
+import com.proviewer.app.reader.ReadingSettings
+import com.proviewer.app.reader.SplitChoice
 
 /**
  * Settings, Folders section: the granted roots with a Remove action (behind a confirmation
  * dialog), an Add-folder button and, in bench-enabled builds ([onBenchmark] non-null), the
- * Benchmark entry.
+ * Benchmark entry. The Reading defaults section edits the global [defaults] (layout, direction,
+ * fit and split) through [onDefaultsChange]; it is hidden while [defaults] is still loading.
  */
 @Composable
 fun SettingsScreen(
@@ -49,6 +58,8 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
     onBenchmark: (() -> Unit)? = null,
     error: String? = null,
+    defaults: ReadingSettings? = null,
+    onDefaultsChange: (ReadingSettings) -> Unit = {},
 ) {
     // The root awaiting confirmation, by tree URI so it survives rotation.
     var pendingRemoveUri by rememberSaveable { mutableStateOf<String?>(null) }
@@ -65,7 +76,7 @@ fun SettingsScreen(
             Text(stringResource(R.string.settings_title), style = MaterialTheme.typography.titleLarge)
         }
         LazyColumn(
-            modifier = Modifier.weight(1f).fillMaxWidth(),
+            modifier = Modifier.weight(1f).fillMaxWidth().testTag("settings-list"),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
@@ -117,6 +128,36 @@ fun SettingsScreen(
                     Text(stringResource(R.string.settings_add_folder))
                 }
             }
+            if (defaults != null) {
+                item {
+                    Text(
+                        stringResource(R.string.settings_reading_defaults),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(top = 16.dp, bottom = 8.dp),
+                    )
+                }
+                item {
+                    DefaultChoice(R.string.settings_default_layout, "layout", LayoutChoice.entries, defaults.layout, ::layoutLabel) {
+                        onDefaultsChange(defaults.copy(layout = it))
+                    }
+                }
+                item {
+                    DefaultChoice(R.string.settings_default_direction, "direction", Direction.entries, defaults.direction, ::directionLabel) {
+                        onDefaultsChange(defaults.copy(direction = it))
+                    }
+                }
+                item {
+                    DefaultChoice(R.string.settings_default_fit, "fit", FitMode.entries, defaults.fit, ::fitLabel) {
+                        onDefaultsChange(defaults.copy(fit = it))
+                    }
+                }
+                item {
+                    DefaultChoice(R.string.settings_default_split, "split", SplitChoice.entries, defaults.split, ::splitLabel) {
+                        onDefaultsChange(defaults.copy(split = it))
+                    }
+                }
+            }
             if (onBenchmark != null) {
                 item {
                     OutlinedButton(
@@ -156,4 +197,52 @@ fun SettingsScreen(
             },
         )
     }
+}
+
+/** One Reading defaults row: a caption over a single-choice segmented row, tagged `default-<tag>-<entry>`. */
+@Composable
+private fun <T : Enum<T>> DefaultChoice(
+    caption: Int,
+    tag: String,
+    entries: List<T>,
+    selected: T,
+    label: (T) -> Int,
+    onSelect: (T) -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        Text(stringResource(caption), style = MaterialTheme.typography.bodyMedium)
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+            entries.forEachIndexed { index, entry ->
+                SegmentedButton(
+                    selected = entry == selected,
+                    onClick = { onSelect(entry) },
+                    shape = SegmentedButtonDefaults.itemShape(index, entries.size),
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("default-$tag-${entry.name}"),
+                    label = { Text(stringResource(label(entry)), maxLines = 1) },
+                )
+            }
+        }
+    }
+}
+
+private fun layoutLabel(c: LayoutChoice): Int = when (c) {
+    LayoutChoice.Auto -> R.string.reader_layout_auto
+    LayoutChoice.Single -> R.string.reader_layout_single
+    LayoutChoice.TwoPage -> R.string.reader_layout_two_page
+    LayoutChoice.Webtoon -> R.string.reader_layout_webtoon
+}
+
+private fun directionLabel(d: Direction): Int =
+    if (d == Direction.Ltr) R.string.reader_dir_ltr else R.string.reader_dir_rtl
+
+private fun fitLabel(f: FitMode): Int = when (f) {
+    FitMode.Screen -> R.string.reader_fit_screen
+    FitMode.Width -> R.string.reader_fit_width
+    FitMode.Height -> R.string.reader_fit_height
+}
+
+private fun splitLabel(s: SplitChoice): Int = when (s) {
+    SplitChoice.Auto -> R.string.settings_split_auto
+    SplitChoice.On -> R.string.settings_split_on
+    SplitChoice.Off -> R.string.settings_split_off
 }

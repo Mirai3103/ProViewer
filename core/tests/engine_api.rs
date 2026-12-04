@@ -1080,3 +1080,139 @@ fn write_cbz(path: &std::path::Path, entries: &[(&str, Vec<u8>)]) {
     }
     w.finish().unwrap();
 }
+
+// ---- External (callback-listed) books ------------------------------------------------------------------
+
+/// Test reader over files on disk, standing in for the fd opener the Android side provides.
+struct PathReader(Vec<std::path::PathBuf>);
+
+impl proviewer_core::archive::EntryReader for PathReader {
+    fn open_entry(&self, index: usize) -> Result<Box<dyn Read + Send>, EngineError> {
+        let file = std::fs::File::open(&self.0[index])?;
+        Ok(Box::new(file))
+    }
+}
+
+/// Reader whose entry `bad` fails to open.
+struct FailingReader {
+    inner: PathReader,
+    bad: usize,
+}
+
+impl proviewer_core::archive::EntryReader for FailingReader {
+    fn open_entry(&self, index: usize) -> Result<Box<dyn Read + Send>, EngineError> {
+        if index == self.bad {
+            return Err(EngineError::Io {
+                message: "document deleted".to_string(),
+            });
+        }
+        self.inner.open_entry(index)
+    }
+}
+
+/// A folder `1.jpg`, `2.png`, `sub/3.jpg` of generated seed images, plus its listing and file paths.
+fn image_folder() -> (
+    tempfile::TempDir,
+    Vec<proviewer_core::archive::ExternalEntry>,
+    Vec<std::path::PathBuf>,
+) {
+    let seeds = tempfile::tempdir().unwrap();
+    gen_corpus::generate_fuzz_seeds(seeds.path()).unwrap();
+    let find = |ext: &str| {
+        let mut files: Vec<_> = std::fs::read_dir(seeds.path().join("decode"))
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|x| x == ext))
+            .collect();
+        files.sort();
+        std::fs::read(&files[0]).unwrap()
+    };
+    let (jpg, png) = (find("jpg"), find("png"));
+
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("sub")).unwrap();
+    let names = [("1.jpg", &jpg), ("2.png", &png), ("sub/3.jpg", &jpg)];
+    let mut entries = Vec::new();
+    let mut paths = Vec::new();
+    for (name, bytes) in names {
+        let path = dir.path().join(name);
+        std::fs::write(&path, bytes).unwrap();
+        entries.push(proviewer_core::archive::ExternalEntry {
+            name: name.to_string(),
+            size: bytes.len() as u64,
+        });
+        paths.push(path);
+    }
+    (dir, entries, paths)
+}
+
+#[test]
+fn open_external_reads_like_folder() {
+    let (dir, entries, paths) = image_folder();
+    let engine = engine();
+    let folder = engine
+        .open_path(dir.path().to_str().unwrap().to_string())
+        .unwrap();
+    let external = engine
+        .open_external(entries, Box::new(PathReader(paths)))
+        .unwrap();
+
+    assert_eq!(external.page_count(), folder.page_count());
+    assert_eq!(external.page_count(), 3);
+    for page in 0..folder.page_count() {
+        assert_eq!(
+            external.page_name(page).unwrap(),
+            folder.page_name(page).unwrap()
+        );
+        let info = folder.page_info(page).unwrap();
+        assert_eq!(external.page_info(page).unwrap(), info);
+        let (w, h) = (info.width.div_ceil(2), info.height.div_ceil(2));
+        assert_eq!(
+            render_full(&external, page, w, h),
+            render_full(&folder, page, w, h),
+            "page {page} differs"
+        );
+    }
+}
+
+#[test]
+fn external_page_error_is_per_page() {
+    let (_dir, entries, paths) = image_folder();
+    let engine = engine();
+    let book = engine
+        .open_external(
+            entries,
+            Box::new(FailingReader {
+                inner: PathReader(paths),
+                bad: 1, // listing index 1 is `2.png`, which sorts to page 1
+            }),
+        )
+        .unwrap();
+    assert_eq!(book.page_count(), 3);
+    assert!(matches!(book.page_info(1), Err(EngineError::Io { .. })));
+
+    let info = book.page_info(0).unwrap();
+    let req = TileRequest {
+        page: 1,
+        region: full_region(info),
+        out_width: 8,
+        out_height: 8,
+    };
+    let mut dst = vec![0u8; 8 * 8 * 4];
+    assert!(matches!(
+        book.render_tile(&req, &mut dst, 32, &CancelToken::new()),
+        Err(EngineError::Io { .. })
+    ));
+    // The other pages still render.
+    let _ = render_full(&book, 0, 8, 8);
+    let _ = render_full(&book, 2, 8, 8);
+}
+
+#[test]
+fn unexpected_callback_error_maps_to_io() {
+    let e = EngineError::from(uniffi::UnexpectedUniFFICallbackError::new("boom"));
+    match e {
+        EngineError::Io { message } => assert!(message.contains("boom"), "{message}"),
+        other => panic!("expected Io, got {other:?}"),
+    }
+}

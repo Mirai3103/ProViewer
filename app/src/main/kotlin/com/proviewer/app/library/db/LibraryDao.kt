@@ -26,8 +26,12 @@ abstract class LibraryDao {
     @Transaction
     open suspend fun removeRoot(treeUri: String) {
         deleteProgressOfRoot(treeUri)
+        deleteReadingSettingsOfRoot(treeUri)
         deleteRoot(treeUri)
     }
+
+    @Query("DELETE FROM reading_settings WHERE `key` IN (SELECT uri FROM series WHERE rootUri = :treeUri)")
+    protected abstract suspend fun deleteReadingSettingsOfRoot(treeUri: String)
 
     @Query(
         "DELETE FROM progress WHERE uri IN " +
@@ -58,6 +62,10 @@ abstract class LibraryDao {
     /** The chapter right after [ordinal] in the series, or null when it is the last one. */
     @Query("SELECT * FROM chapter WHERE seriesUri = :seriesUri AND ordinal > :ordinal ORDER BY ordinal LIMIT 1")
     abstract suspend fun nextChapter(seriesUri: String, ordinal: Int): ChapterEntity?
+
+    /** The chapter right before [ordinal] in the series, or null when it is the first one. */
+    @Query("SELECT * FROM chapter WHERE seriesUri = :seriesUri AND ordinal < :ordinal ORDER BY ordinal DESC LIMIT 1")
+    abstract suspend fun previousChapter(seriesUri: String, ordinal: Int): ChapterEntity?
 
     @Query(
         "SELECT c.* FROM chapter c JOIN series s ON c.seriesUri = s.uri WHERE s.rootUri = :rootUri",
@@ -91,12 +99,14 @@ abstract class LibraryDao {
 
     /**
      * Deletes the series (their chapters cascade) and the progress of those chapters. For a
-     * standalone series the chapter uri is the loose archive itself, which this also covers.
+     * standalone series the chapter uri is the loose archive itself, which this also covers. The
+     * series' reading-setting overrides (keyed by the series uri) go too.
      */
     @Transaction
     open suspend fun deleteSeries(uris: List<String>) {
         uris.chunked(CHUNK).forEach { chunk ->
             deleteProgressOfSeries(chunk)
+            deleteReadingSettings(chunk)
             deleteSeriesRows(chunk)
         }
     }
@@ -109,6 +119,9 @@ abstract class LibraryDao {
 
     @Query("DELETE FROM progress WHERE uri IN (SELECT uri FROM chapter WHERE seriesUri IN (:seriesUris))")
     protected abstract suspend fun deleteProgressOfSeries(seriesUris: List<String>)
+
+    @Query("DELETE FROM reading_settings WHERE `key` IN (:keys)")
+    protected abstract suspend fun deleteReadingSettings(keys: List<String>)
 
     @Query("DELETE FROM series WHERE uri IN (:uris)")
     protected abstract suspend fun deleteSeriesRows(uris: List<String>)

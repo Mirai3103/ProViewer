@@ -107,8 +107,15 @@ fn is_image_name(name: &str) -> bool {
 
 /// Write a CBZ with entries in the given order. Image entries are stored (already compressed),
 /// everything else is deflated. Non-ASCII names get the UTF-8 flag (the zip writer sets it).
+///
+/// The archive is written to a `.part` file next to `path` and renamed into place once complete,
+/// so a process killed mid-write never leaves a truncated archive under the final name (callers
+/// such as the app's `CorpusGenerator.ensure` reuse any existing file).
 pub fn write_cbz(path: &Path, entries: &[(String, Vec<u8>)]) -> Result<()> {
-    let file = std::fs::File::create(path).with_context(|| format!("create {}", path.display()))?;
+    let mut part_name = path.file_name().context("cbz path has no file name")?.to_os_string();
+    part_name.push(".part");
+    let part = path.with_file_name(part_name);
+    let file = std::fs::File::create(&part).with_context(|| format!("create {}", part.display()))?;
     let mut zip = ZipWriter::new(std::io::BufWriter::new(file));
     for (name, data) in entries {
         let method =
@@ -117,6 +124,8 @@ pub fn write_cbz(path: &Path, entries: &[(String, Vec<u8>)]) -> Result<()> {
         zip.write_all(data)?;
     }
     zip.finish()?.flush()?;
+    std::fs::rename(&part, path)
+        .with_context(|| format!("rename {} to {}", part.display(), path.display()))?;
     Ok(())
 }
 
@@ -253,14 +262,35 @@ pub fn generate_all(out_dir: &Path) -> Result<Vec<PathBuf>> {
     generate_with_scale(out_dir, 1.0)
 }
 
+/// Encodes entries as the `external` fuzz target's input: records of
+/// `[tag: u8][name: tag & 0x7F bytes][len: u32 LE][content: len bytes]`. Names are cut to 127 bytes (at a
+/// character boundary); the tag's top bit stays clear, so the declared size equals the content length.
+pub fn encode_external_seed(entries: &[(String, Vec<u8>)]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (name, content) in entries {
+        let mut end = name.len().min(127);
+        while !name.is_char_boundary(end) {
+            end -= 1;
+        }
+        out.push(end as u8);
+        out.extend_from_slice(&name.as_bytes()[..end]);
+        out.extend_from_slice(&(content.len() as u32).to_le_bytes());
+        out.extend_from_slice(content);
+    }
+    out
+}
+
 /// Fuzz seed corpus: the small archives (scale 0.02) under `<out_dir>/archive/`, plus every image
-/// entry extracted from them as `<out_dir>/decode/<n>.<ext>`. `many-pages` and `webtoon-long` are
+/// entry extracted from them as `<out_dir>/decode/<n>.<ext>`, and the same page entries of each archive as one
+/// `<out_dir>/external/<stem>.bin` ([`encode_external_seed`]). `many-pages` and `webtoon-long` are
 /// skipped (many entries / very tall strips make poor, slow seeds).
 pub fn generate_fuzz_seeds(out_dir: &Path) -> Result<Vec<PathBuf>> {
     use std::io::Read;
     let archive_dir = out_dir.join("archive");
     let decode_dir = out_dir.join("decode");
+    let external_dir = out_dir.join("external");
     std::fs::create_dir_all(&decode_dir)?;
+    std::fs::create_dir_all(&external_dir)?;
     let mut written = Vec::new();
     let mut n = 0usize;
     for cbz in generate_with_scale(&archive_dir, 0.02)? {
@@ -270,6 +300,7 @@ pub fn generate_fuzz_seeds(out_dir: &Path) -> Result<Vec<PathBuf>> {
             continue;
         }
         let mut z = zip::ZipArchive::new(std::fs::File::open(&cbz)?)?;
+        let mut pages: Vec<(String, Vec<u8>)> = Vec::new();
         for i in 0..z.len() {
             let mut entry = z.by_index(i)?;
             let name = String::from_utf8_lossy(entry.name_raw()).to_string();
@@ -283,10 +314,14 @@ pub fn generate_fuzz_seeds(out_dir: &Path) -> Result<Vec<PathBuf>> {
             let mut bytes = Vec::new();
             entry.read_to_end(&mut bytes)?;
             let p = decode_dir.join(format!("{n}.{ext}"));
-            std::fs::write(&p, bytes)?;
+            std::fs::write(&p, &bytes)?;
             written.push(p);
             n += 1;
+            pages.push((name, bytes));
         }
+        let p = external_dir.join(format!("{stem}.bin"));
+        std::fs::write(&p, encode_external_seed(&pages))?;
+        written.push(p);
         written.push(cbz);
     }
 
@@ -415,6 +450,19 @@ mod tests {
     }
 
     #[test]
+    fn write_cbz_replaces_a_truncated_file_and_leaves_no_part_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("t.cbz");
+        // A truncated archive left by a killed run under the final name.
+        std::fs::write(&p, b"PK\x03\x04trunc").unwrap();
+        write_cbz(&p, &[("001.jpg".to_string(), vec![1, 2, 3])]).unwrap();
+        assert_eq!(open(&p).len(), 1);
+        assert!(!dir.path().join("t.cbz.part").exists());
+        let names: Vec<_> = std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(names, vec![std::ffi::OsString::from("t.cbz")]);
+    }
+
+    #[test]
     fn generate_writes_expected_archives() {
         let dir = tempfile::tempdir().unwrap();
         let paths = generate_with_scale(dir.path(), 0.05).unwrap();
@@ -498,6 +546,24 @@ mod tests {
                 "mixed-small.cbz",
                 "screentone.cbz",
                 "two-page.cbz",
+            ]
+        );
+
+        // One external seed per archive seed, with the same stem.
+        let mut externals: Vec<String> = std::fs::read_dir(dir.path().join("external"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+            .collect();
+        externals.sort();
+        assert_eq!(
+            externals,
+            vec![
+                "double-spread.bin",
+                "formats-and-names.bin",
+                "huge-single.bin",
+                "mixed-small.bin",
+                "screentone.bin",
+                "two-page.bin",
             ]
         );
 

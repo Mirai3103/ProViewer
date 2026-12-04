@@ -71,6 +71,18 @@ class NavStackTest {
     }
 
     @Test
+    fun replace_top_keeps_the_rest() {
+        val nav = NavStack(listOf(Route.Library, Route.Series("s"), Route.Reader("content://a/1", "content://a/1")))
+        nav.replaceTop(Route.Reader("content://a/2", "content://a/2"))
+        assertEquals(
+            listOf(Route.Library, Route.Series("s"), Route.Reader("content://a/2", "content://a/2")),
+            nav.toList(),
+        )
+        assertTrue(nav.pop())
+        assertEquals(Route.Series("s"), nav.top)
+    }
+
+    @Test
     fun restore_round_trips_every_route() {
         val tricky = "content://com.android.externalstorage.documents/tree/primary%3AComics%2FOne Piece/déjà vu 漫画|x=1&y=2%25+%"
         val routes = listOf(

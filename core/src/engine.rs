@@ -49,7 +49,7 @@
 //! `cache_hits` counts `render_tile` and `render_scaled_tile` calls served without running a decode, including a
 //! render that joined an in-flight decode; prefetch jobs never count hits.
 
-use crate::archive::{open_path, PageSource};
+use crate::archive::{open_path, EntryReader, ExternalEntry, ExternalSource, PageSource};
 use crate::cache::{CacheKey, DecodeCache};
 use crate::decode::{decode, probe, supported_denoms, DecodedImage, PageInfo};
 use crate::error::{EngineError, Result};
@@ -237,6 +237,46 @@ impl Drop for PendingJob {
     }
 }
 
+/// Supplies the bytes of an image folder's entries as file descriptors, implemented by the host (Android SAF).
+///
+/// Called on engine worker threads (render and prefetch), possibly concurrently, so implementations must be
+/// thread-safe and must never touch the UI thread.
+#[uniffi::export(with_foreign)]
+pub trait DocumentOpener: Send + Sync {
+    /// A read-only fd of entry `index` of the list given to [`Engine::open_entries`]; the engine takes
+    /// ownership and closes it.
+    fn open_document(&self, index: u32) -> Result<i32>;
+}
+
+/// Adapts a [`DocumentOpener`] to the entry reader of an external book.
+struct FdEntryReader(Arc<dyn DocumentOpener>);
+
+impl EntryReader for FdEntryReader {
+    fn open_entry(&self, index: usize) -> Result<Box<dyn std::io::Read + Send>> {
+        let index = u32::try_from(index).map_err(|_| EngineError::InvalidRequest {
+            message: format!("entry index {index} out of range"),
+        })?;
+        let fd = self.0.open_document(index)?;
+        #[cfg(unix)]
+        {
+            if fd < 0 {
+                return Err(EngineError::Io {
+                    message: "negative fd".to_string(),
+                });
+            }
+            // The opener hands over ownership: dropping the reader closes the fd.
+            Ok(Box::new(unsafe { File::from_raw_fd(fd) }))
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = fd;
+            Err(EngineError::UnsupportedFormat {
+                message: "open_entries needs unix file descriptors".to_string(),
+            })
+        }
+    }
+}
+
 #[derive(uniffi::Object)]
 pub struct Engine {
     config: EngineConfig,
@@ -298,6 +338,16 @@ impl Engine {
         }
     }
 
+    /// Opens an image folder listed by the caller. Page bytes come from `opener`, one fd per read; a failing
+    /// entry fails only that page.
+    pub fn open_entries(
+        &self,
+        entries: Vec<ExternalEntry>,
+        opener: Arc<dyn DocumentOpener>,
+    ) -> Result<Arc<Book>> {
+        self.open_external(entries, Box::new(FdEntryReader(opener)))
+    }
+
     pub fn stats(&self) -> EngineStats {
         EngineStats {
             decodes: self.core.decodes.load(Ordering::SeqCst),
@@ -329,6 +379,17 @@ impl Engine {
             prefetch_ahead: self.config.prefetch_ahead,
             prefetch_behind: self.config.prefetch_behind,
         })
+    }
+
+    /// Opens an external book over any entry reader. `open_entries` is the uniffi wrapper; tests use this directly.
+    #[doc(hidden)]
+    pub fn open_external(
+        &self,
+        entries: Vec<ExternalEntry>,
+        reader: Box<dyn EntryReader>,
+    ) -> Result<Arc<Book>> {
+        let source = ExternalSource::new(entries, reader, self.core.limits)?;
+        Ok(self.book_from_source(Arc::new(source)))
     }
 
     /// Opens a ZIP/CBZ file from an already-owned `File`.

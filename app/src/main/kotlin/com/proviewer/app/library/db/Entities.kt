@@ -6,6 +6,10 @@ import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.proviewer.app.library.scan.ChapterKind
+import com.proviewer.app.reader.Direction
+import com.proviewer.app.reader.FitMode
+import com.proviewer.app.reader.LayoutChoice
+import com.proviewer.app.reader.SplitChoice
 
 /** A folder the user granted access to (a SAF tree). */
 @Entity(tableName = "root")
@@ -73,6 +77,39 @@ data class ProgressEntity(
     val webtoonFraction: Float?,
     val read: Boolean,
     val updatedAt: Long,
+    /** The document's page count as last reported by the reader; null for rows written before schema v2. */
+    val pageCount: Int? = null,
+)
+
+/**
+ * Reading-setting overrides of one series (or loose file), keyed by the series uri; a null field
+ * means "follow the global default". No foreign key, like [ProgressEntity]: loose files have
+ * overrides too. [LibraryDao.deleteSeries] and [LibraryDao.removeRoot] delete the rows by hand.
+ */
+@Entity(tableName = "reading_settings")
+data class ReadingSettingsEntity(
+    @PrimaryKey val key: String,
+    val layout: LayoutChoice?,
+    val direction: Direction?,
+    val fit: FitMode?,
+    val split: SplitChoice?,
+    val shift: Boolean?,
+)
+
+/** The single row (id 0) of global reading defaults and display filters. */
+@Entity(tableName = "global_settings")
+data class GlobalSettingsEntity(
+    @PrimaryKey val id: Int = 0,
+    val layout: LayoutChoice,
+    val direction: Direction,
+    val fit: FitMode,
+    val split: SplitChoice,
+    val followSystemBrightness: Boolean,
+    val brightness: Float,
+    val warm: Boolean,
+    val warmStrength: Float,
+    val invert: Boolean,
+    val grayscale: Boolean,
 )
 
 /** One library grid cell: a series with chapter / read counts, derived in a single query. */

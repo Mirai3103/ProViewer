@@ -31,6 +31,16 @@ impl From<std::io::Error> for EngineError {
     }
 }
 
+/// A foreign callback threw something that is not an `EngineError` (for example a Kotlin `IOException`).
+/// It becomes a per-call `Io` error, never a crash.
+impl From<uniffi::UnexpectedUniFFICallbackError> for EngineError {
+    fn from(e: uniffi::UnexpectedUniFFICallbackError) -> Self {
+        EngineError::Io {
+            message: format!("document opener failed: {}", e.reason),
+        }
+    }
+}
+
 pub type Result<T> = std::result::Result<T, EngineError>;
 
 #[cfg(test)]
