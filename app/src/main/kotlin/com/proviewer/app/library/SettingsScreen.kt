@@ -1,17 +1,21 @@
 package com.proviewer.app.library
 
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -22,6 +26,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -33,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.proviewer.app.R
@@ -40,14 +46,20 @@ import com.proviewer.app.library.db.RootEntity
 import com.proviewer.app.reader.Direction
 import com.proviewer.app.reader.FitMode
 import com.proviewer.app.reader.LayoutChoice
+import com.proviewer.app.reader.ReaderControls
 import com.proviewer.app.reader.ReadingSettings
 import com.proviewer.app.reader.SplitChoice
+import com.proviewer.app.reader.TapZoneDiagram
+import com.proviewer.app.reader.TapZones
 
 /**
  * Settings, Folders section: the granted roots with a Remove action (behind a confirmation
  * dialog), an Add-folder button and, in bench-enabled builds ([onBenchmark] non-null), the
  * Benchmark entry. The Reading defaults section edits the global [defaults] (layout, direction,
- * fit and split) through [onDefaultsChange]; it is hidden while [defaults] is still loading.
+ * fit and split) through [onDefaultsChange]; it is hidden while [defaults] is still loading. The
+ * Reader controls section edits the global [controls] (tap-zone preset, menu button) through
+ * [onControlsChange]; it is left out when [controls] is null (the default, for hosts without
+ * reader controls: the app always passes the stored value).
  */
 @Composable
 fun SettingsScreen(
@@ -60,6 +72,8 @@ fun SettingsScreen(
     error: String? = null,
     defaults: ReadingSettings? = null,
     onDefaultsChange: (ReadingSettings) -> Unit = {},
+    controls: ReaderControls? = null,
+    onControlsChange: (ReaderControls) -> Unit = {},
 ) {
     // The root awaiting confirmation, by tree URI so it survives rotation.
     var pendingRemoveUri by rememberSaveable { mutableStateOf<String?>(null) }
@@ -158,6 +172,9 @@ fun SettingsScreen(
                     }
                 }
             }
+            if (controls != null) {
+                readerControlsSection(controls, onControlsChange)
+            }
             if (onBenchmark != null) {
                 item {
                     OutlinedButton(
@@ -196,6 +213,63 @@ fun SettingsScreen(
                 }
             },
         )
+    }
+}
+
+/** The Reader controls section: the tap-zone preset with a diagram of it, and the menu button switch. */
+private fun LazyListScope.readerControlsSection(controls: ReaderControls, onChange: (ReaderControls) -> Unit) {
+    item {
+        Text(
+            stringResource(R.string.settings_reader_controls),
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(top = 16.dp, bottom = 8.dp),
+        )
+    }
+    item {
+        DefaultChoice(R.string.settings_tap_zones, "tapzones", TapZones.entries, controls.tapZones, ::tapZonesLabel) {
+            // A new preset starts the first-open hint over; choosing the current one changes nothing.
+            if (it != controls.tapZones) onChange(controls.copy(tapZones = it, tapHintShown = false))
+        }
+    }
+    if (controls.tapZones != TapZones.Off) {
+        item {
+            Box(Modifier.fillMaxWidth().padding(vertical = 4.dp), contentAlignment = Alignment.Center) {
+                TapZoneDiagram(controls.tapZones, Direction.Ltr, webtoon = false, modifier = Modifier.size(96.dp, 160.dp))
+            }
+        }
+    }
+    item {
+        val forced = controls.tapZones == TapZones.Off
+        Column(Modifier.fillMaxWidth()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp)
+                    .testTag("settings-menu-button")
+                    .toggleable(
+                        value = controls.menuButtonShown,
+                        enabled = !forced,
+                        role = Role.Switch,
+                        onValueChange = { onChange(controls.copy(menuButton = it)) },
+                    ),
+            ) {
+                Text(
+                    stringResource(R.string.settings_menu_button),
+                    style = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier.weight(1f),
+                )
+                Switch(checked = controls.menuButtonShown, onCheckedChange = null, enabled = !forced)
+            }
+            if (forced) {
+                Text(
+                    stringResource(R.string.settings_menu_button_forced),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
     }
 }
 
@@ -239,6 +313,12 @@ private fun fitLabel(f: FitMode): Int = when (f) {
     FitMode.Screen -> R.string.reader_fit_screen
     FitMode.Width -> R.string.reader_fit_width
     FitMode.Height -> R.string.reader_fit_height
+}
+
+private fun tapZonesLabel(z: TapZones): Int = when (z) {
+    TapZones.Default -> R.string.tap_zones_default
+    TapZones.Kindle -> R.string.tap_zones_kindle
+    TapZones.Off -> R.string.tap_zones_off
 }
 
 private fun splitLabel(s: SplitChoice): Int = when (s) {

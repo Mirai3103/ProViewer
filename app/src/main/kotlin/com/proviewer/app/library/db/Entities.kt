@@ -1,5 +1,6 @@
 package com.proviewer.app.library.db
 
+import androidx.room.ColumnInfo
 import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.ForeignKey
@@ -10,6 +11,7 @@ import com.proviewer.app.reader.Direction
 import com.proviewer.app.reader.FitMode
 import com.proviewer.app.reader.LayoutChoice
 import com.proviewer.app.reader.SplitChoice
+import com.proviewer.app.reader.TapZones
 
 /** A folder the user granted access to (a SAF tree). */
 @Entity(tableName = "root")
@@ -110,6 +112,9 @@ data class GlobalSettingsEntity(
     val warmStrength: Float,
     val invert: Boolean,
     val grayscale: Boolean,
+    @ColumnInfo(defaultValue = "Default") val tapZones: TapZones = TapZones.Default,
+    @ColumnInfo(defaultValue = "0") val menuButton: Boolean = false,
+    @ColumnInfo(defaultValue = "0") val tapHintShown: Boolean = false,
 )
 
 /** One library grid cell: a series with chapter / read counts, derived in a single query. */

@@ -51,7 +51,44 @@ class MigrationTest {
         db.close()
     }
 
+    @Test
+    fun migrate_2_to_3_adds_controls_with_defaults() {
+        helper.createDatabase(TEST_DB_2_3, 2).apply {
+            execSQL(
+                "INSERT INTO global_settings (id, layout, direction, fit, split, followSystemBrightness, " +
+                    "brightness, warm, warmStrength, invert, grayscale) " +
+                    "VALUES (0, 'Webtoon', 'Rtl', 'Width', 'Off', 0, 0.3, 1, 0.7, 1, 0)",
+            )
+            close()
+        }
+
+        val db = helper.runMigrationsAndValidate(TEST_DB_2_3, 3, true)
+
+        db.query(
+            "SELECT layout, direction, fit, split, followSystemBrightness, brightness, warm, warmStrength, " +
+                "invert, grayscale, tapZones, menuButton, tapHintShown FROM global_settings WHERE id = 0",
+        ).use { c ->
+            assertEquals(1, c.count)
+            assertTrue(c.moveToFirst())
+            assertEquals("Webtoon", c.getString(0))
+            assertEquals("Rtl", c.getString(1))
+            assertEquals("Width", c.getString(2))
+            assertEquals("Off", c.getString(3))
+            assertEquals(0, c.getInt(4))
+            assertEquals(0.3f, c.getFloat(5))
+            assertEquals(1, c.getInt(6))
+            assertEquals(0.7f, c.getFloat(7))
+            assertEquals(1, c.getInt(8))
+            assertEquals(0, c.getInt(9))
+            assertEquals("Default", c.getString(10))
+            assertEquals(0, c.getInt(11))
+            assertEquals(0, c.getInt(12))
+        }
+        db.close()
+    }
+
     private companion object {
         const val TEST_DB = "migration-test-1-2"
+        const val TEST_DB_2_3 = "migration-test-2-3"
     }
 }

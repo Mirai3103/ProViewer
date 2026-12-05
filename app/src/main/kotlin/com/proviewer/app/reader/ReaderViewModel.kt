@@ -530,6 +530,7 @@ class ReaderViewModel : ViewModel() {
      * repeat, which never leaves the chapter.
      */
     fun next(repeat: Boolean = false) {
+        hideOverlay()
         if (applyEdgeStep(forward = true, repeat)) return
         if (emitWebtoonCommand(WebtoonCommand.Page(+1))) return
         moveUnit(+1)
@@ -537,6 +538,7 @@ class ReaderViewModel : ViewModel() {
 
     /** Turns to the previous unit; in Webtoon, scrolls one tap page up instead; edge step at the first unit. */
     fun previous(repeat: Boolean = false) {
+        hideOverlay()
         if (applyEdgeStep(forward = false, repeat)) return
         if (emitWebtoonCommand(WebtoonCommand.Page(-1))) return
         moveUnit(-1)
@@ -729,6 +731,12 @@ class ReaderViewModel : ViewModel() {
     fun toggleOverlay() {
         val s = state ?: return
         state = s.copy(overlayVisible = !s.overlayVisible)
+    }
+
+    /** Hides the overlay; a no-op when it is already hidden or there is no state. */
+    fun hideOverlay() {
+        val s = state ?: return
+        if (s.overlayVisible) state = s.copy(overlayVisible = false)
     }
 
     /**

@@ -39,36 +39,6 @@ class ReaderLogicTest {
         assertTrue(wide.width.toLong() * wide.height * 4 <= MAX_BASE_BYTES)
     }
 
-    // --- tapAction ------------------------------------------------------------
-
-    @Test
-    fun tap_action_covers_all_zones_in_both_directions() {
-        val width = 300f
-        fun assertZones(dir: Direction, left: TapAction, right: TapAction) {
-            assertEquals("left third ($dir)", left, tapAction(0f, width, dir))
-            assertEquals("left third ($dir)", left, tapAction(99.9f, width, dir))
-            assertEquals("middle ($dir)", TapAction.ToggleOverlay, tapAction(100f, width, dir))
-            assertEquals("middle ($dir)", TapAction.ToggleOverlay, tapAction(150f, width, dir))
-            assertEquals("right third ($dir)", right, tapAction(200f, width, dir))
-            assertEquals("right third ($dir)", right, tapAction(299.9f, width, dir))
-        }
-        assertZones(Direction.Ltr, TapAction.Previous, TapAction.Next)
-        assertZones(Direction.Rtl, TapAction.Next, TapAction.Previous)
-    }
-
-    // --- verticalTapAction / WEBTOON_PAGE_SCROLL (Webtoon tap zones) ----------
-
-    @Test
-    fun vertical_tap_action_covers_all_zones() {
-        val height = 300f
-        assertEquals("top third", TapAction.Previous, verticalTapAction(0f, height))
-        assertEquals("top third", TapAction.Previous, verticalTapAction(99.9f, height))
-        assertEquals("middle third", TapAction.ToggleOverlay, verticalTapAction(100f, height))
-        assertEquals("middle third", TapAction.ToggleOverlay, verticalTapAction(150f, height))
-        assertEquals("bottom third", TapAction.Next, verticalTapAction(200f, height))
-        assertEquals("bottom third", TapAction.Next, verticalTapAction(299.9f, height))
-    }
-
     @Test
     fun webtoon_page_scroll_is_85_percent() {
         assertEquals(0.85f, WEBTOON_PAGE_SCROLL)

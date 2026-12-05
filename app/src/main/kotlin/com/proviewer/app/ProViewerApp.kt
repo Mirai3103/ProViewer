@@ -9,6 +9,7 @@ import com.proviewer.app.library.scan.LibraryScanner
 import com.proviewer.app.library.scan.SafTree
 import com.proviewer.app.library.scan.ScanRequests
 import com.proviewer.app.reader.ProgressRecorder
+import com.proviewer.app.reader.ReaderControlsStore
 import com.proviewer.app.reader.ReadingSettingsStore
 import com.proviewer.app.reader.display.DisplayStore
 import kotlinx.coroutines.CoroutineScope
@@ -66,7 +67,10 @@ class ProViewerApp : Application() {
         ProgressRecorder(appScope, libraryDb.progressDao(), Dispatchers.IO, System::currentTimeMillis)
     }
 
-    /** Held by every read-modify-write of the global settings row, which two stores write. */
+    /**
+     * Held by every read-modify-write of the global settings row, which three stores write (the
+     * reading defaults, the display settings and the reader controls).
+     */
     private val globalSettingsLock = Mutex()
 
     /** One IO thread for all settings writes. */
@@ -80,6 +84,11 @@ class ProViewerApp : Application() {
     /** Brightness, warm filter, invert and grayscale; shares the global row (and its lock) with [readingSettings]. */
     val display: DisplayStore by lazy {
         DisplayStore(appScope, libraryDb.settingsDao(), settingsIo, globalSettingsLock)
+    }
+
+    /** Tap-zone preset, menu button and first-open hint flag; shares the global row (and its lock) too. */
+    val readerControls: ReaderControlsStore by lazy {
+        ReaderControlsStore(appScope, libraryDb.settingsDao(), settingsIo, globalSettingsLock)
     }
 
     /** Writes any pending reading position now; called when the app goes to the background. */

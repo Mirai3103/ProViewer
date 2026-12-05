@@ -364,3 +364,88 @@ APKs (built 2026-12-04 from the 4b code):
 - Release (unsigned, only used for the checks above): `E:\Code\ProViewer\app\build\outputs\apk\release\app-release-unsigned.apk`
 
 The owner installs the APK on the phone. No step of this plan installed anything on, or ran anything on, the phone.
+
+## Phase 4c part 1 exit (2026-12-05, branch `phase-4c`)
+
+Branch `phase-4c` from master `8055aa1`; code HEAD before this record `a0082d4`. All runs on the emulator `ProViewer_API37`
+(`emulator-5554`) only. Nothing was installed on or run on the phone.
+
+Commits: `813f0b0` tap-zone table; `773e995` auto-hide and stopper; `b64548b` taps during a programmatic turn; `35fd822` and
+`5c8d78f` Room v3 reader controls; `2558710` live presets, menu button, hint (and the Webtoon edge-fling end); `8361b89`
+Settings section; `a0082d4` final-review fixes.
+
+### Versions
+
+Unchanged from 4b (Compose BOM 2026.11.01, Room 2.8.5, KSP 2.3.14, AGP 9.5.1, Kotlin 2.4.21; app versionName 0.1.0,
+versionCode 1). Room schema is v3 (reader controls: tap zones, menu button, `tapHintShown`; migration sets `tapHintShown = 0`).
+
+### Verification
+
+| Step | Command | Result |
+| --- | --- | --- |
+| JVM suite | `./gradlew :app:testDebugUnitTest --rerun-tasks` | 230 tests, 0 failures, 0 errors, 0 skipped (29 result files) |
+| Instrumented suite | `adb uninstall com.proviewer.app` (package was not installed), then `ANDROID_SERIAL=emulator-5554 ./gradlew :app:connectedDebugAndroidTest` | **206 tests, 206 pass, 0 failures, 0 errors, 0 skipped**; no flakes, no re-runs needed |
+| Release build | `./gradlew :app:assembleRelease :app:assembleBenchmark` | BUILD SUCCESSFUL |
+| 16 KB alignment | `scripts/check-16kb.ps1 -Apk` on release and benchmark APKs | OK for both (every `.so` align 0x4000) |
+| Release is benchmark-free | `scripts/check-release-clean.ps1 -Apk app-release-unsigned.apk` | OK, no benchmark code |
+
+The full instrumented suite ran under headless SwiftShader: after a host reboot on 2026-12-05 the AVD crashed in host GL, so
+the emulator was started as `emulator -avd ProViewer_API37 -no-snapshot -no-boot-anim -no-window -gpu swiftshader_indirect`
+(every run since Task 4). Emulator numbers are never performance results.
+
+Instrumented run per class (tests, all 0 failures): BenchmarkRunTest 3, BookOpenerTest 8, ChapterNavTest 11,
+CorpusGeneratorTest 1, DisplayFilterTest 5, EngineHelloTest 2, NativePixelsTest 7, OverlayTest 4, PageRendererTest 4,
+ProgressRestoreTest 8, ReaderControlsTest 21 (new), ReaderScreenTest 15, ReadingSettingsFlowTest 4, TwoPageTest 12,
+WebtoonTest 17, ZoomTest 8, FrameRecorderTest 2, CoverStoreTest 8, FirstRunTest 5, ImageFolderTest 3, LibraryDaoTest 19,
+LibraryFlowTest 13, MigrationTest 2, ReaderControlsStoreTest 6 (new), SafTreeTest 4, ScannerTest 13,
+NavViewModelRestoreTest 1.
+
+### What 4c part 1 delivers
+
+- Reader tap zones as a global setting (Default, Kindle, Off; never part of `ReadingSettings` or per-series overrides), live in
+  the reader; a menu button (always shown with zones Off); a first-open hint; a Settings section with a zone diagram.
+- Auto-hide of the overlay on page turns, a pager drag and a Webtoon one-finger gesture past the touch slop.
+- Stopper refinement: a pointer down is a stopper only while a motion the user started is running (Webtoon fling from a drag
+  release; paged scroll after a user drag). A stopper's tap does nothing.
+
+### Deviations and rulings
+
+1. Stopper limited to motions the user started (plan refinement of the spec).
+2. Taps during a programmatic turn turn again: the pager's `userScrollEnabled` is off while a programmatic turn animates
+   (counter). Cost: a swipe started during that ~300 ms is ignored.
+3. `quick_double_turn_by_taps_moves_two_units` spaces taps past the double-tap timeout (400 ms; the plan's 150 ms was inside
+   it, which is a double-tap zoom).
+4. A Webtoon fling pinned at the column edge ends at once, so the next tap is not swallowed.
+5. With tap zones Off, a page tap closes an open overlay (final review). Back is unchanged: it still exits the reader with the
+   overlay open (owner question below).
+6. The menu button pads by safeDrawing union safeGestures + 16 dp (clear of the back-gesture edge while bars are hidden); full
+   opacity while pressed.
+7. The hint waits until the stored controls have loaded; it never shows in the in-app benchmark host (`showTapHint = false`).
+   It does show once on the first reader open after install or upgrade (the v3 migration sets `tapHintShown = 0`). Note for
+   perf captures and the `:benchmark` macrobenchmark module.
+
+### Open items
+
+- The Settings diagram is always paged LTR and repeats labels per cell (UI/UX audit).
+- The Settings diagram labels are read by TalkBack (consider marking them decorative).
+- A Webtoon double tap that starts with a stopper still zooms.
+- The menu button ripple is a 48 dp circle over a 40 dp disc.
+
+### Owner checkpoints (not machine-verified)
+
+- The Default zones feel right on the phone.
+- Fling-stop taps in Webtoon no longer open the menu.
+- The button's position and opacity over real pages.
+- The Vietnamese copy.
+- With Off, closing the menu by tapping the page feels right.
+- Owner question: should Back close an open overlay first instead of leaving the reader?
+
+### Owner hand-off
+
+APKs (built 2026-12-05 from the 4c part 1 code):
+
+- Debug: `E:\Code\ProViewer\app\build\outputs\apk\debug\app-debug.apk` (47.9 MB)
+- Benchmark: `E:\Code\ProViewer\app\build\outputs\apk\benchmark\app-benchmark.apk` (12.2 MB)
+- Release (unsigned, only used for the checks above): `E:\Code\ProViewer\app\build\outputs\apk\release\app-release-unsigned.apk`
+
+The owner installs the APK on the phone. Nothing in this phase installed anything on, or ran anything on, the phone.

@@ -2,6 +2,8 @@ package com.proviewer.app.reader
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Box
@@ -15,14 +17,19 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -46,7 +53,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  *
  * With [windowEffects] it applies [ReaderWindowEffects] itself (keep-screen-on, immersive bars,
  * window brightness); a host that applies them around it (the app's reader route, which keeps
- * them across a chapter change) passes false.
+ * them across a chapter change) passes false. [showTapHint] false keeps the first-open tap-zone hint
+ * (and its stored flag) out of a host that drives the reader itself, like the in-app benchmark.
  */
 @Composable
 fun ReaderScreen(
@@ -54,6 +62,7 @@ fun ReaderScreen(
     onBack: () -> Unit,
     onAutomation: (ReaderAutomation) -> Unit = {},
     windowEffects: Boolean = true,
+    showTapHint: Boolean = true,
 ) {
     val state = vm.state
     val probe = LocalReaderProbe.current
@@ -73,6 +82,11 @@ fun ReaderScreen(
     val plan = remember(displaySettings) { brightnessPlan(displaySettings) }
     val matrix = remember(displaySettings) { displayColorMatrix(displaySettings) }
 
+    // The tap-zone preset, the menu button and the first-open hint.
+    val controls = LocalReaderControls.current
+    val webtoonLayout = state.layout == Layout.Webtoon
+    val hintVisible = rememberTapHintVisible(controls, state.detecting, allowed = showTapHint)
+
     val pagerState = rememberPagerState(initialPage = state.unit, pageCount = { vm.units.size })
 
     // A drag past the first or last unit is a pull past the chapter edge (the edge panel's input).
@@ -90,9 +104,16 @@ fun ReaderScreen(
     val userScroll = remember { AtomicBoolean(false) }
     LaunchedEffect(pagerState) {
         pagerState.interactionSource.interactions.collect {
-            if (it is DragInteraction.Start) userScroll.set(true)
+            if (it is DragInteraction.Start) {
+                userScroll.set(true)
+                vm.hideOverlay()
+            }
         }
     }
+
+    // A touch that stops a user-dragged pager settle is not a tap. A programmatic turn animation
+    // (tap, volume key, slider) is never a stopper.
+    val tapGate = remember { TapGate() }
 
     // ViewModel -> pager: animate to the current unit when it changes (tap zones, volume keys,
     // slider, automation). Skipped when the pager is already there (a settle from a user swipe).
@@ -100,13 +121,27 @@ fun ReaderScreen(
     // page, a layout/split/shift/direction change) the book page did not move — only its index —
     // so the pager snaps there instead of sliding through other units.
     val shownUnits = remember { arrayOfNulls<List<ReaderUnit>>(1) }
+    // Programmatic turn animations in flight. A counter, not a flag: a retarget cancels the old
+    // effect while the new one starts. While it is above zero the pager takes no user scroll, so it
+    // does not grab a touch that lands mid-turn: that touch stays a tap (the zoomable's click turns
+    // again) instead of being swallowed as a drag catch. A user drag or settle never counts.
+    var programmaticTurns by remember { mutableIntStateOf(0) }
     val units = vm.units
     LaunchedEffect(state.unit, units) {
         val rebuilt = shownUnits[0] != null && shownUnits[0] !== units
         shownUnits[0] = units
         if (pagerState.currentPage != state.unit) {
             userScroll.set(false) // the VM now owns the target; a leftover fling must not report
-            if (rebuilt) pagerState.scrollToPage(state.unit) else pagerState.animateScrollToPage(state.unit)
+            if (rebuilt) {
+                pagerState.scrollToPage(state.unit)
+            } else {
+                programmaticTurns++
+                try {
+                    pagerState.animateScrollToPage(state.unit)
+                } finally {
+                    programmaticTurns--
+                }
+            }
         }
     }
 
@@ -127,6 +162,8 @@ fun ReaderScreen(
     val automation = remember(vm, pagerState) {
         object : ReaderAutomation {
             override suspend fun turnTo(page: Int, animate: Boolean) {
+                // The animated turn is also started by the VM effect's counted animation that
+                // vm.goTo triggers; this one is not counted in programmaticTurns and relies on it.
                 vm.goTo(page)
                 val unit = vm.state?.unit ?: return
                 if (animate) pagerState.animateScrollToPage(unit) else pagerState.scrollToPage(unit)
@@ -154,7 +191,7 @@ fun ReaderScreen(
     ) {
         // The pages (pager or Webtoon viewport) go through the colour filter as one layer.
         Box(Modifier.fillMaxSize().displayFilter(matrix)) {
-            if (state.layout == Layout.Webtoon && vm.webtoon != null) {
+            if (webtoonLayout && vm.webtoon != null) {
                 // Webtoon: one self-drawn viewport instead of the pager (whose window is closed).
                 WebtoonViewport(
                     vm = vm,
@@ -168,10 +205,20 @@ fun ReaderScreen(
                     reverseLayout = state.direction == Direction.Rtl,
                     beyondViewportPageCount = 1,
                     overscrollEffect = pagerOverscroll,
-                    modifier = Modifier.fillMaxSize(),
+                    userScrollEnabled = programmaticTurns == 0,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        // Observes every pointer down without consuming it (Initial pass).
+                        .pointerInput(pagerState) {
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                tapGate.onDown(userScroll.get() && pagerState.isScrollInProgress)
+                            }
+                        },
                 ) { unitIndex ->
                     UnitSlotView(
                         unitIndex = unitIndex,
+                        tapGate = tapGate,
                         vm = vm,
                         direction = state.direction,
                         fitMode = state.fitMode,
@@ -194,12 +241,22 @@ fun ReaderScreen(
             )
         }
 
+        // The first-open tap-zone hint: over the dimming and outside the colour filter, no pointer
+        // input (taps reach the pages) and not animated.
+        if (hintVisible) TapZoneHint(controls.controls.tapZones, state.direction, webtoonLayout)
+
         // The chapter edge panel: outside the colour filter (its text must stay readable), over the
         // dimming, under the overlay. Not animated.
         val edgePanel = state.edgePanel
         val neighbors = vm.neighbors
         if (edgePanel != null && neighbors != null) {
             ChapterEdgePanel(edgePanel, neighbors) { forward -> vm.openNeighbor(forward) }
+        }
+
+        // The menu button: above the dimming and the edge panel, under the overlay (which replaces
+        // it while shown). At the top end while the End panel takes the bottom centre.
+        if (controls.controls.menuButtonShown && !state.overlayVisible) {
+            ReaderMenuButton(atTop = edgePanel == EdgePanel.End, onClick = vm::toggleOverlay)
         }
 
         // Composes nothing while hidden; it stays composed only for the exit animation.
@@ -210,6 +267,7 @@ fun ReaderScreen(
 @Composable
 private fun UnitSlotView(
     unitIndex: Int,
+    tapGate: TapGate,
     vm: ReaderViewModel,
     direction: Direction,
     fitMode: FitMode,
@@ -235,14 +293,30 @@ private fun UnitSlotView(
 
     // Telephoto 0.19.0 captures zoomable's onClick once (its tap node only swaps the handler when
     // the parameter's nullability flips), so the handler must resolve the live values itself
-    // instead of capturing this recomposition's direction and size.
+    // (direction, size, the tap-zone preset) instead of capturing this recomposition's.
     val slotSize = remember { mutableStateOf(IntSize.Zero) }
-    val onUnitTap: (Offset) -> Unit = remember(vm) {
-        { offset: Offset ->
-            when (tapAction(offset.x, slotSize.value.width.toFloat(), vm.state?.direction ?: Direction.Ltr)) {
+    val zones by rememberUpdatedState(LocalReaderControls.current.controls.tapZones)
+    val onUnitTap: (Offset) -> Unit = remember(vm, tapGate) {
+        tap@{ offset: Offset ->
+            // The touch that stopped a dragged settle is not a tap.
+            if (!tapGate.admit()) return@tap
+            val size = slotSize.value
+            val action = tapZoneAction(
+                x = offset.x,
+                y = offset.y,
+                width = size.width.toFloat(),
+                height = size.height.toFloat(),
+                zones = zones,
+                direction = vm.state?.direction ?: Direction.Ltr,
+                webtoon = false,
+            )
+            when (action) {
                 TapAction.Previous -> vm.previous()
                 TapAction.Next -> vm.next()
                 TapAction.ToggleOverlay -> vm.toggleOverlay()
+                // No zone here (Off): a tap still closes an open overlay, which the menu button
+                // opened and nothing else could close in place.
+                null -> vm.hideOverlay()
             }
         }
     }

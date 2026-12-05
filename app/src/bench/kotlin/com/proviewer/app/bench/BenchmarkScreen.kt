@@ -161,6 +161,8 @@ private fun BenchmarkReaderHost(runner: BenchmarkRunner) {
                 // Back during a run must not navigate away; the run owns the screen.
                 onBack = {},
                 onAutomation = { runner.onAutomationDelivered(it) },
+                // A run must not be covered by the hint, nor flip the stored hint flag.
+                showTapHint = false,
             )
         }
     }

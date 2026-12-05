@@ -10,8 +10,9 @@ import com.proviewer.app.reader.Direction
 import com.proviewer.app.reader.FitMode
 import com.proviewer.app.reader.LayoutChoice
 import com.proviewer.app.reader.SplitChoice
+import com.proviewer.app.reader.TapZones
 
-/** Stores [ChapterKind] and the reading-setting enums by name so reordering never corrupts existing rows. */
+/** Stores [ChapterKind] and the reading-setting and tap-zone enums by name so reordering never corrupts existing rows. */
 class LibraryConverters {
     @TypeConverter
     fun chapterKindToString(kind: ChapterKind): String = kind.name
@@ -42,6 +43,12 @@ class LibraryConverters {
 
     @TypeConverter
     fun stringToSplit(name: String?): SplitChoice? = name?.let(SplitChoice::valueOf)
+
+    @TypeConverter
+    fun tapZonesToString(v: TapZones?): String? = v?.name
+
+    @TypeConverter
+    fun stringToTapZones(name: String?): TapZones? = name?.let(TapZones::valueOf)
 }
 
 @Database(
@@ -49,9 +56,9 @@ class LibraryConverters {
         RootEntity::class, SeriesEntity::class, ChapterEntity::class, ProgressEntity::class,
         ReadingSettingsEntity::class, GlobalSettingsEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = true,
-    autoMigrations = [AutoMigration(from = 1, to = 2)],
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)],
 )
 @TypeConverters(LibraryConverters::class)
 abstract class LibraryDb : RoomDatabase() {

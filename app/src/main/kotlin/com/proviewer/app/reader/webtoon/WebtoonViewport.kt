@@ -22,6 +22,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.Snapshot
@@ -48,22 +49,27 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.proviewer.app.engine.TileSource
+import com.proviewer.app.reader.Direction
 import com.proviewer.app.reader.EDGE_PULL_DP
 import com.proviewer.app.reader.ImageBudget
+import com.proviewer.app.reader.LocalReaderControls
 import com.proviewer.app.reader.ReaderProbe
 import com.proviewer.app.reader.ReaderViewModel
 import com.proviewer.app.reader.TapAction
+import com.proviewer.app.reader.TapGate
 import com.proviewer.app.reader.WEBTOON_PAGE_SCROLL
 import com.proviewer.app.reader.WebtoonAutomation
-import com.proviewer.app.reader.verticalTapAction
+import com.proviewer.app.reader.tapZoneAction
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -204,9 +210,9 @@ class WebtoonSession(
  * Gestures: drag scrolls 1:1 (divided by the zoom) and pans horizontally while zoomed; a release
  * flings through a spline decay; pinch zooms the whole column about the fingers' centroid within
  * `[1, WEBTOON_MAX_ZOOM]` (it latches until all fingers are up — a pinch never scrolls the list by
- * itself and its release never flings); single taps map through the vertical thirds
- * ([verticalTapAction] via the ViewModel's page turns); double-tap zooms to 2x about the tap and
- * back. While the transform changes the settled level stays at the previous level (tiles drawn
+ * itself and its release never flings); single taps map through the tap-zone grid
+ * ([tapZoneAction]; a touch that stopped a fling is not a tap); double-tap zooms to 2x about the
+ * tap and back. While the transform changes the settled level stays at the previous level (tiles drawn
  * scaled); after [WEBTOON_SETTLE_MS] of stillness it sharpens to [zoomLevel] and the visible tiles
  * re-render at that scale — a new gesture before they are done cancels them ([TileManager.update]).
  * A new gesture or command cancels the running scroll/zoom/fling animation; the far `ToPage` jump
@@ -238,6 +244,14 @@ fun WebtoonViewport(
     val decay = remember(density.density) { SplineBasedFloatDecayAnimationSpec(density) }
     val scope = rememberCoroutineScope()
     val animJob = remember { mutableStateOf<Job?>(null) }
+    // True only while a fling that startFling began (a drag release, or a WebtoonAutomation.fling
+    // of the benchmark harness, which also goes through startFling and so also counts as a
+    // stopper) runs: that is the one motion whose stopping touch is not a tap. Page commands,
+    // animateScrollTo and toggleZoom never set it.
+    val flingRunning = remember { AtomicBoolean(false) }
+    val tapGate = remember { TapGate() }
+    // Read at tap time: the tap detector below is installed once, the preset can change under it.
+    val tapZones by rememberUpdatedState(LocalReaderControls.current.controls.tapZones)
 
     val titlePaint = remember(density) {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -260,6 +274,7 @@ fun WebtoonViewport(
     fun cancelAnim() {
         animJob.value?.cancel()
         animJob.value = null
+        flingRunning.set(false)
     }
 
     /**
@@ -271,7 +286,8 @@ fun WebtoonViewport(
      */
     fun startFling(velocityY: Float) {
         cancelAnim()
-        animJob.value = scope.launch {
+        flingRunning.set(true)
+        val job = scope.launch {
             // The animation runs on its own travelled-distance coordinate and applies per-frame
             // deltas: a layout rebuild mid-fling moves scrollY to keep the anchor, and writing
             // the animation's absolute value back would undo that correction.
@@ -285,10 +301,18 @@ fun WebtoonViewport(
             ) { value, _ ->
                 val step = value - last
                 last = value
-                session.scrollY = (session.scrollY + step)
+                val before = session.scrollY
+                session.scrollY = (before + step)
                     .coerceIn(0.0, session.layout.maxScroll(session.zoom))
+                // The clamp absorbed the whole step: the column is pinned at an edge and the rest
+                // of the spline would only run in place. End the fling, so a tap on the
+                // visibly still column is a tap and not a stopper.
+                if (step != 0f && session.scrollY == before) this@launch.cancel()
             }
         }
+        animJob.value = job
+        // A cancel clears the flag in cancelAnim; this covers the fling running out by itself.
+        job.invokeOnCompletion { if (animJob.value === job) flingRunning.set(false) }
     }
 
     /**
@@ -600,6 +624,8 @@ fun WebtoonViewport(
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     session.pendingRestore = null
+                    // Before cancelAnim: a touch that lands on a running fling is a stopper.
+                    tapGate.onDown(flingRunning.get())
                     cancelAnim()
                     val tracker = VelocityTracker()
                     tracker.addPosition(down.uptimeMillis, down.position)
@@ -665,7 +691,10 @@ fun WebtoonViewport(
                                 val drag = change.positionChange()
                                 if (!dragging && !pinchLatched && drag != Offset.Zero) {
                                     slopTravel += drag
-                                    if (slopTravel.getDistance() > touchSlop) dragging = true
+                                    if (slopTravel.getDistance() > touchSlop) {
+                                        dragging = true
+                                        vm.hideOverlay()
+                                    }
                                 }
                                 if ((dragging || pinchLatched) && drag != Offset.Zero) {
                                     change.consume()
@@ -707,10 +736,22 @@ fun WebtoonViewport(
             .pointerInput(vm) {
                 detectTapGestures(
                     onTap = { position ->
-                        when (verticalTapAction(position.y, size.height.toFloat())) {
+                        if (!tapGate.admit()) return@detectTapGestures
+                        val action = tapZoneAction(
+                            x = position.x,
+                            y = position.y,
+                            width = size.width.toFloat(),
+                            height = size.height.toFloat(),
+                            zones = tapZones,
+                            direction = Direction.Ltr,
+                            webtoon = true,
+                        )
+                        when (action) {
                             TapAction.Previous -> vm.previous()
                             TapAction.Next -> vm.next()
                             TapAction.ToggleOverlay -> vm.toggleOverlay()
+                            // No zone here (Off): a tap still closes an open overlay.
+                            null -> vm.hideOverlay()
                         }
                     },
                     onDoubleTap = { focal -> toggleZoom(focal) },

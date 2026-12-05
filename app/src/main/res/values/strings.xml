@@ -26,6 +26,13 @@
     <string name="settings_split_auto">Auto</string>
     <string name="settings_split_on">On</string>
     <string name="settings_split_off">Off</string>
+    <string name="settings_reader_controls">Reader controls</string>
+    <string name="settings_tap_zones">Tap zones</string>
+    <string name="tap_zones_default">Default</string>
+    <string name="tap_zones_kindle">Kindle</string>
+    <string name="tap_zones_off">Off</string>
+    <string name="settings_menu_button">Menu button</string>
+    <string name="settings_menu_button_forced">Always on while tap zones are off</string>
     <string name="folder_add_failed">Could not add this folder. Please try another one.</string>
     <string name="folder_remove_failed">Could not remove this folder. Please try again.</string>
     <string name="nav_back">Back</string>
@@ -83,4 +90,8 @@
     <string name="chapter_edge_last">Last chapter</string>
     <string name="chapter_edge_previous">Previous: %1$s</string>
     <string name="chapter_edge_first">First chapter</string>
+    <string name="reader_menu_button">Show reader menu</string>
+    <string name="tap_hint_previous">Previous</string>
+    <string name="tap_hint_next">Next</string>
+    <string name="tap_hint_menu">Menu</string>
 </resources>

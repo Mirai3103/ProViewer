@@ -26,6 +26,13 @@
     <string name="settings_split_auto">Tự động</string>
     <string name="settings_split_on">Bật</string>
     <string name="settings_split_off">Tắt</string>
+    <string name="settings_reader_controls">Điều khiển khi đọc</string>
+    <string name="settings_tap_zones">Vùng chạm</string>
+    <string name="tap_zones_default">Mặc định</string>
+    <string name="tap_zones_kindle">Kindle</string>
+    <string name="tap_zones_off">Tắt</string>
+    <string name="settings_menu_button">Nút menu nổi</string>
+    <string name="settings_menu_button_forced">Luôn bật khi vùng chạm tắt</string>
     <string name="folder_add_failed">Không thể thêm thư mục này. Hãy thử thư mục khác.</string>
     <string name="folder_remove_failed">Không thể xóa thư mục này. Hãy thử lại.</string>
     <string name="nav_back">Quay lại</string>
@@ -82,4 +89,8 @@
     <string name="chapter_edge_last">Chương cuối</string>
     <string name="chapter_edge_previous">Trước: %1$s</string>
     <string name="chapter_edge_first">Chương đầu</string>
+    <string name="reader_menu_button">Hiện menu đọc</string>
+    <string name="tap_hint_previous">Trang trước</string>
+    <string name="tap_hint_next">Trang sau</string>
+    <string name="tap_hint_menu">Menu</string>
 </resources>

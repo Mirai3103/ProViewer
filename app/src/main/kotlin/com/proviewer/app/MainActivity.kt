@@ -52,6 +52,8 @@ import com.proviewer.app.reader.ReaderWindowEffects
 import com.proviewer.app.reader.ReadingSettings
 import com.proviewer.app.reader.SettingsBinding
 import com.proviewer.app.reader.TapAction
+import com.proviewer.app.reader.LocalReaderControls
+import com.proviewer.app.reader.ReaderControlsHandle
 import com.proviewer.app.reader.display.LocalReaderDisplay
 import com.proviewer.app.reader.display.ReaderDisplay
 import com.proviewer.app.reader.keyAction
@@ -113,8 +115,13 @@ class MainActivity : ComponentActivity() {
                 // The reader (and the Benchmark screen hosting it) shows the stored display settings.
                 val displaySettings by app.display.settings.collectAsState()
                 val display = remember(displaySettings) { ReaderDisplay(displaySettings, app.display::update) }
+                val controlsState by app.readerControls.controls.collectAsState()
+                val controlsLoaded by app.readerControls.loaded.collectAsState()
+                val controls = remember(controlsState, controlsLoaded) {
+                    ReaderControlsHandle(controlsState, app.readerControls::update, controlsLoaded)
+                }
                 // testTagsAsResourceId exposes the test tags as resource ids to UiAutomator (benchmark).
-                CompositionLocalProvider(LocalReaderDisplay provides display) {
+                CompositionLocalProvider(LocalReaderDisplay provides display, LocalReaderControls provides controls) {
                     Box(Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }) {
                         if (stack == null) {
                             Surface(modifier = Modifier.fillMaxSize()) {} // neutral loading frame
@@ -222,6 +229,7 @@ class MainActivity : ComponentActivity() {
                 val roots by rootsFlow.collectAsState(initial = emptyList())
                 val defaultsFlow = remember { app.readingSettings.global }
                 val defaults by defaultsFlow.collectAsState(initial = null as ReadingSettings?)
+                val readerControls = LocalReaderControls.current
                 SettingsScreen(
                     roots = roots,
                     onAddFolder = { openDocumentTree.launch(null) },
@@ -231,6 +239,8 @@ class MainActivity : ComponentActivity() {
                     onBenchmark = benchmark,
                     defaults = defaults,
                     onDefaultsChange = app.readingSettings::setGlobal,
+                    controls = readerControls.controls,
+                    onControlsChange = readerControls.update,
                 )
             }
             is Route.Series -> SeriesScreen(
