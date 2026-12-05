@@ -9,6 +9,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -22,9 +23,11 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.ButtonGroup
 import androidx.compose.material3.ButtonGroupDefaults
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalFloatingToolbar
@@ -39,6 +42,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,9 +51,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.proviewer.app.R
 import com.proviewer.app.library.AppIcons
@@ -141,8 +150,7 @@ private fun OverlayControls(state: ReaderState, vm: ReaderViewModel, onDisplay: 
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // Page label, with the one-tap cycle through the layout choices (Auto -> Single -> TwoPage
-        // -> Webtoon -> Auto) at its end.
+        // Page label, with "Reset to defaults" at its end while the book has its own settings.
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 pageLabel(state, vm.units),
@@ -158,65 +166,63 @@ private fun OverlayControls(state: ReaderState, vm: ReaderViewModel, onDisplay: 
                     Text(stringResource(R.string.reader_reset_settings), maxLines = 1, softWrap = false)
                 }
             }
-            IconButton(
-                onClick = { vm.setLayoutChoice(nextLayoutChoice(state.layoutChoice)) },
-                modifier = Modifier.size(48.dp).testTag("reader-layout"),
-            ) {
-                Icon(AppIcons.Refresh, contentDescription = stringResource(R.string.reader_layout_cycle), tint = Color.White)
-            }
         }
 
         val sliderState = remember(state.page, state.count) {
             SliderState(value = state.page.toFloat(), trackRange = 0f..(state.count - 1).coerceAtLeast(1).toFloat())
         }
-        Slider(
-            state = sliderState,
-            onValueChange = { sliderState.value = it },
-            onValueChangeFinished = { vm.goTo(sliderState.value.roundToInt()) },
-            modifier = Modifier.fillMaxWidth().testTag("reader-slider"),
-            track = { SliderDefaults.Track(sliderState = it, trackCornerSize = 12.dp) },
-        )
+        val sliderSpoken = stringResource(R.string.reader_slider_state, state.page + 1, state.count)
+        // An RTL book runs from the right edge: the slider is mirrored with the reading direction.
+        CompositionLocalProvider(
+            LocalLayoutDirection provides if (state.direction == Direction.Rtl) LayoutDirection.Rtl else LayoutDirection.Ltr,
+        ) {
+            Slider(
+                state = sliderState,
+                onValueChange = { sliderState.value = it },
+                onValueChangeFinished = { vm.goTo(sliderState.value.roundToInt()) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics { stateDescription = sliderSpoken }
+                    .testTag("reader-slider"),
+                track = { SliderDefaults.Track(sliderState = it, trackCornerSize = 12.dp) },
+            )
+        }
 
         LayoutChoices(state.layoutChoice, vm::setLayoutChoice)
 
         HorizontalFloatingToolbar(expanded = true, modifier = Modifier.align(Alignment.CenterHorizontally)) {
             ToolbarButton(
-                label = stringResource(if (state.direction == Direction.Ltr) R.string.reader_dir_ltr else R.string.reader_dir_rtl),
+                label = stringResource(if (state.direction == Direction.Ltr) R.string.reader_toolbar_ltr else R.string.reader_toolbar_rtl),
                 tag = "reader-dir",
                 onClick = { vm.setDirection(if (state.direction == Direction.Ltr) Direction.Rtl else Direction.Ltr) },
             )
             // Fit modes apply to fitted units; the Webtoon viewport has no fit modes.
             if (state.layout != Layout.Webtoon) {
-                ToolbarButton(
-                    label = stringResource(
-                        when (state.fitMode) {
-                            FitMode.Screen -> R.string.reader_fit_screen
-                            FitMode.Width -> R.string.reader_fit_width
-                            FitMode.Height -> R.string.reader_fit_height
-                        },
-                    ),
+                ToolbarMenuButton(
+                    label = stringResource(fitToolbarLabel(state.fitMode)),
                     tag = "reader-fit",
-                    onClick = { vm.setFitMode(nextFitMode(state.fitMode)) },
+                    choices = FitMode.entries,
+                    selected = state.fitMode,
+                    choiceLabel = ::fitLabel,
+                    onChoose = vm::setFitMode,
                 )
             }
             if (state.layout == Layout.Single) {
-                ToolbarButton(
-                    label = stringResource(
-                        when (state.split) {
-                            SplitChoice.Auto -> R.string.reader_split_auto
-                            SplitChoice.On -> R.string.reader_split_on
-                            SplitChoice.Off -> R.string.reader_split_off
-                        },
-                    ),
+                ToolbarMenuButton(
+                    label = stringResource(R.string.reader_toolbar_split),
                     tag = "reader-split",
-                    onClick = { vm.setSplit(nextSplitChoice(state.split)) },
+                    choices = SplitChoice.entries,
+                    selected = state.split,
+                    choiceLabel = ::splitLabel,
+                    onChoose = vm::setSplit,
                 )
             }
             if (state.layout == Layout.TwoPage) {
                 ToolbarButton(
-                    label = stringResource(if (state.shift) R.string.reader_shift_on else R.string.reader_shift_off),
+                    label = stringResource(R.string.reader_toolbar_shift),
                     tag = "reader-shift",
                     onClick = { vm.setShift(!state.shift) },
+                    checked = state.shift,
                 )
             }
             ToolbarButton(label = stringResource(R.string.reader_display), tag = "reader-display", onClick = onDisplay)
@@ -270,15 +276,89 @@ private fun LayoutChoices(selected: LayoutChoice, onSelect: (LayoutChoice) -> Un
     }
 }
 
+/**
+ * A toolbar text button. Labels are short (the toolbar must fit 360 dp at font scale 1.3 in every
+ * language); a toggle shows its state as a check mark ([checked]) and as selected semantics.
+ */
 @Composable
-private fun ToolbarButton(label: String, tag: String, onClick: () -> Unit) {
+private fun ToolbarButton(label: String, tag: String, onClick: () -> Unit, checked: Boolean = false) {
     TextButton(
         onClick = onClick,
-        modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp).testTag(tag),
+        modifier = Modifier
+            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            .semantics { selected = checked }
+            .testTag(tag),
         contentPadding = PaddingValues(horizontal = 10.dp),
     ) {
+        if (checked) {
+            Icon(AppIcons.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(4.dp))
+        }
         Text(label, maxLines = 1, softWrap = false)
     }
+}
+
+/**
+ * A toolbar button that opens a menu of every choice instead of cycling through them: the button
+ * shows the current choice; the items are tagged "<tag>-<choice name>" and the current one carries
+ * a check mark and the selected state. The menu's open state is saved with the controls, so it is
+ * gone with them when the overlay hides (it never outlives the overlay).
+ */
+@Composable
+private fun <T : Enum<T>> ToolbarMenuButton(
+    label: String,
+    tag: String,
+    choices: List<T>,
+    selected: T,
+    choiceLabel: (T) -> Int,
+    onChoose: (T) -> Unit,
+) {
+    var open by rememberSaveable(tag) { mutableStateOf(false) }
+    Box {
+        ToolbarButton(label = label, tag = tag, onClick = { open = true })
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            for (choice in choices) {
+                val isCurrent = choice == selected
+                DropdownMenuItem(
+                    text = { Text(stringResource(choiceLabel(choice))) },
+                    leadingIcon = {
+                        if (isCurrent) {
+                            Icon(AppIcons.Check, contentDescription = null, modifier = Modifier.testTag("$tag-check"))
+                        } else {
+                            Spacer(Modifier.size(24.dp))
+                        }
+                    },
+                    onClick = {
+                        onChoose(choice)
+                        open = false
+                    },
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .semantics { this.selected = isCurrent }
+                        .testTag("$tag-${choice.name}"),
+                )
+            }
+        }
+    }
+}
+
+private fun fitLabel(mode: FitMode): Int = when (mode) {
+    FitMode.Screen -> R.string.reader_fit_screen
+    FitMode.Width -> R.string.reader_fit_width
+    FitMode.Height -> R.string.reader_fit_height
+}
+
+/** The fit mode on the toolbar button: shorter than the menu item's label where a language needs it. */
+private fun fitToolbarLabel(mode: FitMode): Int = when (mode) {
+    FitMode.Screen -> R.string.reader_toolbar_fit_screen
+    FitMode.Width -> R.string.reader_toolbar_fit_width
+    FitMode.Height -> R.string.reader_toolbar_fit_height
+}
+
+private fun splitLabel(choice: SplitChoice): Int = when (choice) {
+    SplitChoice.Auto -> R.string.reader_split_auto
+    SplitChoice.On -> R.string.reader_split_on
+    SplitChoice.Off -> R.string.reader_split_off
 }
 
 private fun layoutChoiceLabel(choice: LayoutChoice): Int = when (choice) {
@@ -301,23 +381,3 @@ private fun pageLabel(state: ReaderState, units: List<ReaderUnit>): String {
     }
 }
 
-/** The layout choice cycle: Auto -> Single -> TwoPage -> Webtoon -> Auto. */
-private fun nextLayoutChoice(choice: LayoutChoice): LayoutChoice = when (choice) {
-    LayoutChoice.Auto -> LayoutChoice.Single
-    LayoutChoice.Single -> LayoutChoice.TwoPage
-    LayoutChoice.TwoPage -> LayoutChoice.Webtoon
-    LayoutChoice.Webtoon -> LayoutChoice.Auto
-}
-
-/** The split choice cycle: Auto -> On -> Off -> Auto. */
-private fun nextSplitChoice(choice: SplitChoice): SplitChoice = when (choice) {
-    SplitChoice.Auto -> SplitChoice.On
-    SplitChoice.On -> SplitChoice.Off
-    SplitChoice.Off -> SplitChoice.Auto
-}
-
-private fun nextFitMode(mode: FitMode): FitMode = when (mode) {
-    FitMode.Screen -> FitMode.Width
-    FitMode.Width -> FitMode.Height
-    FitMode.Height -> FitMode.Screen
-}

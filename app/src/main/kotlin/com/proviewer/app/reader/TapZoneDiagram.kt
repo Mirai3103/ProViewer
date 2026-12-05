@@ -3,6 +3,7 @@ package com.proviewer.app.reader
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -62,7 +63,15 @@ private fun ZoneCell(action: TapAction) {
         TapAction.ToggleOverlay -> MENU_COLOR to stringResource(R.string.tap_hint_menu)
     }
     Box(Modifier.padding(2.dp).background(color.copy(alpha = ZONE_ALPHA)), contentAlignment = Alignment.Center) {
-        Text(label, color = Color.White, style = MaterialTheme.typography.titleMedium)
+        // A dark chip keeps the white label readable on any page behind the translucent fill.
+        Text(
+            label,
+            color = Color.White,
+            style = MaterialTheme.typography.titleSmall,
+            modifier = Modifier
+                .background(Color.Black.copy(alpha = LABEL_CHIP_ALPHA), RoundedCornerShape(8.dp))
+                .padding(horizontal = 8.dp, vertical = 2.dp),
+        )
     }
 }
 
@@ -70,5 +79,6 @@ private val PREVIOUS_COLOR = Color(0xFF29B6F6)
 private val NEXT_COLOR = Color(0xFF66BB6A)
 private val MENU_COLOR = Color(0xFFFFA726)
 private const val ZONE_ALPHA = 0.55f
+private const val LABEL_CHIP_ALPHA = 0.7f
 private val FALLBACK_WIDTH = 96.dp
 private val FALLBACK_HEIGHT = 160.dp

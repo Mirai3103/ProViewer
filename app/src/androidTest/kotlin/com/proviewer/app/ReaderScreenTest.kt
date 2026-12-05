@@ -4,15 +4,25 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
+import android.content.res.Configuration
+import java.util.Locale
 import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -27,6 +37,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.proviewer.app.bench.CorpusGenerator
 import com.proviewer.app.engine.NativeBook
 import com.proviewer.app.open.OpenResult
+import com.proviewer.app.reader.Direction
 import com.proviewer.app.reader.FitMode
 import com.proviewer.app.reader.Layout
 import com.proviewer.app.reader.LayoutChoice
@@ -267,6 +278,131 @@ class ReaderScreenTest {
         }
     }
 
+    private fun showOverlay(vm: ReaderViewModel) {
+        composeRule.runOnIdle { if (vm.state?.overlayVisible != true) vm.toggleOverlay() }
+        composeRule.waitUntil(10_000) { vm.state?.overlayVisible == true }
+        composeRule.waitUntil(10_000) {
+            composeRule.onAllNodes(hasTestTag("reader-slider")).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    private fun sliderState(): String? =
+        composeRule.onNodeWithTag("reader-slider").fetchSemanticsNode().config
+            .getOrNull(SemanticsProperties.StateDescription)
+
+    @Test
+    fun slider_announces_page_state() {
+        launch(mixedSmallUri()).use { scenario ->
+            val vm = grabVm(scenario)
+            awaitAttached(vm)
+            showOverlay(vm)
+            assertEquals("Page 1 of 20", sliderState())
+        }
+    }
+
+    @Test
+    fun slider_single_page_book_state() {
+        val file = corpusFile("huge-single.cbz", 0.25f)
+        launch(Uri.fromFile(file)).use { scenario ->
+            val vm = grabVm(scenario)
+            awaitAttached(vm)
+            showOverlay(vm)
+            assertEquals("Page 1 of 1", sliderState())
+        }
+    }
+
+    @Test
+    fun slider_is_mirrored_in_rtl() {
+        launch(mixedSmallUri()).use { scenario ->
+            val vm = grabVm(scenario)
+            awaitAttached(vm)
+            composeRule.runOnIdle { vm.setDirection(Direction.Rtl) }
+            showOverlay(vm)
+            // RTL: the slider starts at the right edge, so a tap near the left end is far into the book.
+            composeRule.onNodeWithTag("reader-slider").performTouchInput {
+                click(Offset(visibleSize.width * 0.05f, visibleSize.height / 2f))
+            }
+            composeRule.waitUntil(10_000) { (vm.state?.page ?: 0) > 10 }
+            assertTrue("page ${vm.state?.page}", vm.state!!.page >= 15)
+        }
+    }
+
+    private fun exists(tag: String) =
+        composeRule.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty()
+
+    @Test
+    fun fit_menu_lists_all_modes_and_marks_current() {
+        launch(mixedSmallUri()).use { scenario ->
+            val vm = grabVm(scenario)
+            awaitAttached(vm)
+            showOverlay(vm)
+            composeRule.onNodeWithTag("reader-fit").performClick()
+            composeRule.waitUntil(10_000) { exists("reader-fit-Screen") }
+            for (mode in FitMode.entries) composeRule.onNodeWithTag("reader-fit-${mode.name}").assertExists()
+            // The current mode (Screen) carries the check mark; the others do not.
+            assertEquals(1, composeRule.onAllNodes(hasTestTag("reader-fit-check"), useUnmergedTree = true).fetchSemanticsNodes().size)
+            composeRule.onNodeWithTag("reader-fit-Screen").assertIsSelected()
+            composeRule.onNodeWithTag("reader-fit-Width").assertIsNotSelected()
+        }
+    }
+
+    @Test
+    fun menu_closes_when_overlay_hides() {
+        launch(mixedSmallUri()).use { scenario ->
+            val vm = grabVm(scenario)
+            awaitAttached(vm)
+            showOverlay(vm)
+            composeRule.onNodeWithTag("reader-fit").performClick()
+            composeRule.waitUntil(10_000) { exists("reader-fit-Width") }
+
+            composeRule.runOnIdle { vm.toggleOverlay() } // a programmatic hide; the open menu must not outlive the overlay
+            composeRule.waitUntil(10_000) { vm.state?.overlayVisible == false && !exists("reader-fit-Width") }
+
+            showOverlay(vm)
+            composeRule.waitForIdle()
+            assertFalse("the menu starts closed on the next show", exists("reader-fit-Width"))
+        }
+    }
+
+    private fun panelHeightShare(): Float {
+        val panel = composeRule.onNodeWithTag("reader-display-panel").getBoundsInRoot()
+        val root = composeRule.onRoot().getBoundsInRoot()
+        return (panel.bottom - panel.top) / (root.bottom - root.top)
+    }
+
+    @Test
+    fun display_panel_leaves_half_the_window_free() {
+        launch(mixedSmallUri()).use { scenario ->
+            var vm = grabVm(scenario)
+            awaitAttached(vm)
+            showOverlay(vm)
+            composeRule.onNodeWithTag("reader-display").performClick()
+            composeRule.waitUntil(10_000) { exists("reader-display-panel") }
+            assertTrue("portrait panel share ${panelHeightShare()}", panelHeightShare() <= 0.5f + 0.01f)
+
+            // Landscape: the panel stays at half the window and its last row is reached by scrolling.
+            scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
+            composeRule.waitForIdle()
+            scenario.recreate()
+            composeRule.waitForIdle()
+            vm = grabVm(scenario)
+            composeRule.waitUntil(20_000) { vm.state != null && exists("reader-display-panel") }
+            composeRule.waitForIdle()
+            assertTrue("landscape panel share ${panelHeightShare()}", panelHeightShare() <= 0.5f + 0.01f)
+            composeRule.onNodeWithTag("display-grayscale").performScrollTo().assertIsDisplayed()
+            scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
+        }
+    }
+
+    @Test
+    fun page_error_strings_are_localised() {
+        val vi = Configuration(context.resources.configuration).apply { setLocale(Locale("vi")) }
+        val viContext = context.createConfigurationContext(vi)
+        assertEquals("Trang 3", viContext.getString(R.string.reader_page_error_title, 3))
+        assertEquals("Không đọc được kích thước trang này", viContext.getString(R.string.reader_page_probe_failed))
+        assertEquals("Page 3", context.getString(R.string.reader_page_error_title, 3))
+    }
+
     @Test
     fun overlay_controls_cycle() {
         launch(mixedSmallUri()).use { scenario ->
@@ -282,19 +418,19 @@ class ReaderScreenTest {
             composeRule.onNodeWithTag("reader-split").assertExists()
             composeRule.onNodeWithTag("reader-shift").assertDoesNotExist()
 
-            // Layout cycles Auto -> Single -> TwoPage -> Webtoon -> Auto.
-            composeRule.onNodeWithTag("reader-layout").performClick()
+            // The layout choices are picked from the segmented control: Single, TwoPage, Webtoon, Auto.
+            composeRule.onNodeWithTag("reader-layout-Single").performClick()
             composeRule.waitUntil(10_000) { vm.state?.layoutChoice == LayoutChoice.Single }
             assertEquals(Layout.Single, vm.state!!.layout)
 
-            composeRule.onNodeWithTag("reader-layout").performClick()
+            composeRule.onNodeWithTag("reader-layout-TwoPage").performClick()
             composeRule.waitUntil(10_000) { vm.state?.layoutChoice == LayoutChoice.TwoPage }
             assertEquals(Layout.TwoPage, vm.state!!.layout)
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("reader-split").assertDoesNotExist()
             composeRule.onNodeWithTag("reader-shift").assertExists()
 
-            composeRule.onNodeWithTag("reader-layout").performClick()
+            composeRule.onNodeWithTag("reader-layout-Webtoon").performClick()
             composeRule.waitUntil(10_000) { vm.state?.layoutChoice == LayoutChoice.Webtoon }
             assertEquals(Layout.Webtoon, vm.state!!.layout)
             composeRule.waitForIdle()
@@ -302,22 +438,23 @@ class ReaderScreenTest {
             composeRule.onNodeWithTag("reader-fit").assertDoesNotExist()
             composeRule.onNodeWithTag("reader-shift").assertDoesNotExist()
 
-            composeRule.onNodeWithTag("reader-layout").performClick()
+            composeRule.onNodeWithTag("reader-layout-Auto").performClick()
             composeRule.waitUntil(10_000) { vm.state?.layoutChoice == LayoutChoice.Auto }
             assertEquals("portrait Auto resolves Single", Layout.Single, vm.state!!.layout)
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("reader-fit").assertExists()
 
-            // Split cycles Auto -> On -> Off (Single only).
+            // Split is picked from its menu (Single only).
             composeRule.onNodeWithTag("reader-split").performClick()
+            composeRule.onNodeWithTag("reader-split-On").performClick()
             composeRule.waitUntil(10_000) { vm.state?.split == SplitChoice.On }
             composeRule.onNodeWithTag("reader-split").performClick()
+            composeRule.onNodeWithTag("reader-split-Off").performClick()
             composeRule.waitUntil(10_000) { vm.state?.split == SplitChoice.Off }
             assertEquals(SplitChoice.Off, vm.state!!.split)
 
             // Back to TwoPage: shift toggles the opening pair; a pair shows "n–m / total".
-            composeRule.onNodeWithTag("reader-layout").performClick() // Auto -> Single
-            composeRule.onNodeWithTag("reader-layout").performClick() // Single -> TwoPage
+            composeRule.onNodeWithTag("reader-layout-TwoPage").performClick()
             composeRule.waitUntil(10_000) { vm.state?.layout == Layout.TwoPage }
             goTo(vm, 1) // the first pair
             composeRule.waitUntil(10_000) { vm.state?.page == 1 && vm.state?.unit == 1 }
@@ -347,12 +484,14 @@ class ReaderScreenTest {
             tapPage(0, 0.5f, 0.5f)
             composeRule.waitUntil(10_000) { vm.state?.overlayVisible == true }
             composeRule.onNodeWithTag("reader-fit").performClick()
+            composeRule.onNodeWithTag("reader-fit-Width").performClick()
             composeRule.waitUntil(10_000) { vm.state?.fitMode == FitMode.Width }
             waitReadySize(vm, 0, baseSize(pageW, pageH, viewport.width, viewport.height, FitMode.Width))
 
             // Switch to Height: for a portrait page on a portrait viewport this actually changes the
             // base size, proving the fit-mode change re-rendered.
             composeRule.onNodeWithTag("reader-fit").performClick()
+            composeRule.onNodeWithTag("reader-fit-Height").performClick()
             composeRule.waitUntil(10_000) { vm.state?.fitMode == FitMode.Height }
             val heightSize = baseSize(pageW, pageH, viewport.width, viewport.height, FitMode.Height)
             waitReadySize(vm, 0, heightSize)
@@ -441,6 +580,9 @@ class ReaderScreenTest {
             goTo(vm, 1)
             composeRule.waitUntil(10_000) { vm.state?.page == 1 }
             composeRule.onNodeWithTag("reader-error-1").assertExists()
+            // The placeholder's text comes from resources, not literals.
+            composeRule.onNodeWithText("Page 2").assertExists()
+            composeRule.onNodeWithText("Couldn't read this page's size").assertExists()
 
             // The next page (2) still loads.
             goTo(vm, 2)
@@ -508,6 +650,7 @@ class ReaderScreenTest {
             tapPage(0, 0.5f, 0.5f)
             composeRule.waitUntil(10_000) { vm.state?.overlayVisible == true }
             composeRule.onNodeWithTag("reader-fit").performClick()
+            composeRule.onNodeWithTag("reader-fit-Width").performClick()
             composeRule.waitUntil(10_000) { vm.state?.fitMode == FitMode.Width }
 
             val viewport = vm.viewport!!

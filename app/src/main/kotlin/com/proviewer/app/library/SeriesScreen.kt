@@ -95,7 +95,7 @@ fun SeriesScreen(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
-                        CoverImage(s, vm, modifier = Modifier.width(96.dp), contentDescription = s.title)
+                        CoverImage(s, vm, modifier = Modifier.width(96.dp), contentDescription = null)
                         Column(Modifier.weight(1f).align(Alignment.CenterVertically)) {
                             Text(s.title, style = MaterialTheme.typography.headlineSmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
                             Text(
@@ -113,7 +113,11 @@ fun SeriesScreen(
                         onClick = { onOpenChapter(t.uri) },
                         modifier = Modifier.padding(16.dp).fillMaxWidth().heightIn(min = 48.dp).testTag("series-continue"),
                     ) {
-                        Text(if (t.isStart) stringResource(R.string.series_start) else stringResource(R.string.series_continue, t.title))
+                        Text(
+                            if (t.isStart) stringResource(R.string.series_start) else stringResource(R.string.series_continue, t.title),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
             }

@@ -12,6 +12,8 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -271,6 +273,22 @@ class DisplayFilterTest {
             val channel = (argb shr shift) and 0xFF
             assertTrue("top bar channel $channel (pixel ${Integer.toHexString(argb)}) must stay dark", channel < 0x40)
         }
+    }
+
+    @Test
+    fun warm_strength_disabled_while_warm_off() {
+        val display = mutableStateOf(DisplaySettings.Off)
+        val reader = launchReader(corpusFile("mixed-small.cbz"), display)
+        awaitAttached(reader.vm)
+        composeRule.runOnIdle { reader.vm.toggleOverlay() }
+        composeRule.waitUntil(30_000) { count("reader-display") > 0 }
+        composeRule.onNodeWithTag("reader-display").performClick()
+        composeRule.waitUntil(30_000) { count("display-warm-strength") > 0 }
+
+        composeRule.onNodeWithTag("display-warm-strength").assertIsNotEnabled()
+        composeRule.onNodeWithTag("display-warm").performClick()
+        composeRule.waitUntil(30_000) { display.value.warm }
+        composeRule.onNodeWithTag("display-warm-strength").assertIsEnabled()
     }
 
     @Test

@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
@@ -147,6 +148,14 @@ class LibraryFlowTest {
         assertEquals(bounds, bounds.sortedWith(compareBy({ it.top }, { it.left })))
         composeRule.onNodeWithTag("series-marker-Alpha", useUnmergedTree = true).assertTextEquals("0/3")
         composeRule.onNodeWithTag("engine-version").assertExists()
+    }
+
+    @Test
+    fun series_marker_has_a_spoken_description() {
+        launch()
+        waitForTag("series-Alpha")
+        composeRule.onNodeWithTag("series-marker-Alpha", useUnmergedTree = true)
+            .assertContentDescriptionEquals("0 of 3 chapters read")
     }
 
     @Test

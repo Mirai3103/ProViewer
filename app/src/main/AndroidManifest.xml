@@ -6,7 +6,7 @@
         android:allowBackup="false"
         android:label="ProViewer"
         android:supportsRtl="true"
-        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        android:theme="@style/Theme.ProViewer">
         <activity
             android:name=".MainActivity"
             android:exported="true">

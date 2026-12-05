@@ -53,6 +53,8 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.proviewer.app.R
@@ -245,8 +247,10 @@ private fun EmptyLibrary(onPickFolder: () -> Unit) {
 @Composable
 private fun SeriesTile(series: SeriesSummary, vm: LibraryViewModel, onClick: () -> Unit) {
     Card(onClick = onClick, modifier = Modifier.fillMaxWidth().testTag("series-${series.title}")) {
-        Column(Modifier.alpha(if (series.rootAvailable) 1f else 0.5f).padding(8.dp)) {
-            Box {
+        // Only the cover and title dim when the folder is gone; the "Unavailable" label stays at full contrast.
+        val dim = Modifier.alpha(if (series.rootAvailable) 1f else 0.5f)
+        Column(Modifier.padding(8.dp)) {
+            Box(dim) {
                 CoverImage(series, vm, modifier = Modifier.fillMaxWidth())
                 ReadMarker(series, Modifier.align(Alignment.BottomEnd).padding(4.dp))
             }
@@ -255,7 +259,7 @@ private fun SeriesTile(series: SeriesSummary, vm: LibraryViewModel, onClick: () 
                 style = MaterialTheme.typography.labelLarge,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = 6.dp),
+                modifier = dim.padding(top = 6.dp),
             )
             if (!series.rootAvailable) {
                 Text(
@@ -284,10 +288,14 @@ private fun ReadMarker(series: SeriesSummary, modifier: Modifier) {
                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp).size(16.dp).testTag("series-done-${series.title}"),
             )
         } else {
+            val spoken = stringResource(R.string.series_read_marker, series.readCount, series.chapterCount)
             Text(
                 text = "${series.readCount}/${series.chapterCount}",
-                style = MaterialTheme.typography.labelSmall,
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp).testTag("series-marker-${series.title}"),
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                    .semantics { contentDescription = spoken }
+                    .testTag("series-marker-${series.title}"),
             )
         }
     }

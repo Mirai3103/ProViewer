@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The M3 baseline dark surface, so a dark-mode launch does not flash white. -->
+    <style name="Theme.ProViewer" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#1C1B1F</item>
+    </style>
+</resources>

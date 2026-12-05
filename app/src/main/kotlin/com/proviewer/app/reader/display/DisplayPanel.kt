@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -24,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -43,6 +45,9 @@ internal fun DisplayPanel(scrim: Color, onClose: () -> Unit) {
             .fillMaxWidth()
             .background(scrim)
             .windowInsetsPadding(WindowInsets.navigationBars)
+            // At most half the window so the page stays visible while its filter is adjusted;
+            // the rest of the rows are reached by scrolling (landscape, large fonts).
+            .heightIn(max = (LocalConfiguration.current.screenHeightDp / 2).dp)
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 8.dp)
             .testTag("reader-display-panel"),
@@ -85,6 +90,7 @@ internal fun DisplayPanel(scrim: Color, onClose: () -> Unit) {
         SliderRow(
             label = stringResource(R.string.display_warm_strength),
             value = s.warmStrength,
+            enabled = s.warm,
             tag = "display-warm-strength",
             onValue = { display.onChange(s.copy(warmStrength = it)) },
         )

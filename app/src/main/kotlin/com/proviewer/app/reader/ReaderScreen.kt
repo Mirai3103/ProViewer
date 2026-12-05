@@ -34,15 +34,17 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.proviewer.app.R
 import com.proviewer.app.reader.display.LocalReaderDisplay
 import com.proviewer.app.reader.display.brightnessPlan
 import com.proviewer.app.reader.display.displayColorMatrix
 import com.proviewer.app.reader.display.displayFilter
 import com.proviewer.app.reader.webtoon.WebtoonViewport
-import kotlinx.coroutines.flow.distinctUntilChanged
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 /**
  * The paged reader over [ReaderUnit]s (spec 6.5): an LTR/RTL [HorizontalPager] whose pages are
@@ -384,7 +386,7 @@ private fun RowFillPlaceholders(unit: ReaderUnit, sizes: PageSizes?) {
         for (part in unit.parts) {
             Box(Modifier.weight(1f).fillMaxSize()) {
                 if (sizes?.failed(part.page) == true) {
-                    ErrorSlot(part.page, "size probe failed")
+                    ErrorSlot(part.page, stringResource(R.string.reader_page_probe_failed))
                 } else {
                     Box(Modifier.fillMaxSize().background(Color(0xFF111111)))
                 }
@@ -403,7 +405,7 @@ private fun ErrorSlot(page: Int, reason: String) {
         contentAlignment = Alignment.Center,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("Page ${page + 1}", color = Color.LightGray)
+            Text(stringResource(R.string.reader_page_error_title, page + 1), color = Color.LightGray)
             Text(reason, color = Color.Gray, style = MaterialTheme.typography.bodySmall)
         }
     }

@@ -156,7 +156,6 @@ class OverlayTest {
 
             composeRule.onNodeWithText("1 / 20").assertExists()
             val targets = listOf(
-                "reader-layout" to composeRule.onNodeWithTag("reader-layout"),
                 "reader-layout-Webtoon" to composeRule.onNodeWithTag("reader-layout-Webtoon"),
                 "reader-dir" to composeRule.onNodeWithTag("reader-dir"),
                 "back" to composeRule.onNodeWithContentDescription("Back"),

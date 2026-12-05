@@ -450,3 +450,51 @@ APKs (built 2026-12-05 from the 4c part 1 code):
 - Release (unsigned, only used for the checks above): `E:\Code\ProViewer\app\build\outputs\apk\release\app-release-unsigned.apk`
 
 The owner installs the APK on the phone. Nothing in this phase installed anything on, or ran anything on, the phone.
+
+## Phase 4c UI polish exit
+
+Branch `phase-4c-polish` (from master f31fd90), 2026-12-05. Plan: `docs/superpowers/plans/2026-12-05-phase-4c-ui-polish.md`.
+
+### Findings fixed (UI/UX audit batches 1 and 2)
+
+- A1 The launch theme follows the system dark mode (`Theme.ProViewer`, light and night), so a dark launch no longer flashes white.
+- A3 The Display panel is at most half the window high and scrolls (landscape reaches `display-grayscale`).
+- A4 The warm-strength slider is disabled while the warm filter is off.
+- A5 The duplicate layout-cycle button (`reader-layout`, Refresh icon) is gone; the layout choices are the segmented control only.
+- A7 The "Unavailable" label on a series tile keeps full contrast; only the cover and title dim.
+- A8 Tap-hint labels sit in a dark chip, readable on any page.
+- B3 The read marker is 12 sp and has a spoken description ("3 of 12 chapters read").
+- B4 The Series header cover has no alt text (the title is beside it).
+- B5 Fit and Split open a menu of every choice (current one checked) instead of cycling; Direction and Shift stay toggles. The toolbar labels are short ("LTR", "Screen", "Split", "Shift"; Vietnamese "Vừa", "Rộng", "Cao", "Tách", "Lệch") so the row fits 360 dp at font scale 1.3 in both languages; Shift shows a check mark when on, Split's current value is the checked item in its menu.
+- B6 The page slider announces "Page n of m" and mirrors in RTL.
+- B7 The page-error placeholders ("Page n", "Couldn't read this page's size") are localised (English, Vietnamese). Engine failure reasons stay as the engine gives them.
+- B10 The Series Continue/Start button ellipsizes on one line.
+- B12 The menu button is a 60% black disc with a full-white icon and a thin ring (90% while pressed).
+
+### Gates
+
+| Gate | Result |
+|------|--------|
+| JVM `:app:testDebugUnitTest --rerun-tasks` | 230/230 |
+| Instrumented `:app:connectedDebugAndroidTest`, full run on a clean install (AVD `ProViewer_API37`, headless, SwiftShader) | 222/222 |
+| `:app:assembleRelease` | OK (unsigned APK 8,879,800 bytes) |
+| `scripts/check-16kb.ps1 -Apk` on the release APK | OK, all native libraries 16 KB aligned |
+
+New tests: `LaunchThemeTest` (2), `OverlayNarrowTest` (4: the toolbar at 360 x 640 dp, font scale 1.3, English and Vietnamese, Single and Two-page), `LibraryFlowTest.series_marker_has_a_spoken_description`, `DisplayFilterTest.warm_strength_disabled_while_warm_off`, and in `ReaderScreenTest`: `slider_announces_page_state`, `slider_single_page_book_state`, `slider_is_mirrored_in_rtl`, `fit_menu_lists_all_modes_and_marks_current`, `menu_closes_when_overlay_hides`, `display_panel_leaves_half_the_window_free`, `page_error_strings_are_localised`.
+
+### Limits
+
+- The Webtoon canvas placeholder text has no semantics; it is covered by the string-resource test and the existing placeholder-draw tests.
+- The toolbar fit is measured by button width against the label's intrinsic width under `DeviceConfigurationOverride`; it is not a screenshot.
+
+### Review (whole branch, opus)
+
+One Important finding, fixed: the first toolbar test could not fail (bounds are clipped to the window), and Vietnamese at 360 dp / font 1.3 squeezed the Display button out. Fixed with `OverlayNarrowTest` and the short toolbar labels above. Minor findings deferred: an open Fit/Split popup stays on screen during the overlay's exit animation; the Display panel cap (half of `screenHeightDp`) excludes the navigation-bar inset; a one-page book's slider can still be dragged; Vietnamese spoken strings use "/" ("Đã đọc 3/12 chương", "Trang 3 / 20"); the read marker's visible "3/12" may be read as well as its description (`clearAndSetSemantics`); the Fit/Split buttons do not announce that they open a menu; Back with a menu open is untested (the popup takes Back first and the overlay stays).
+
+### Owner checkpoints (not machine-verified)
+
+- Fling-stop taps in Webtoon no longer open the menu; the Default zones feel right; closing the menu with Off by tapping the page (all from part 1).
+- The menu button's new look over real pages.
+- The Fit and Split menus on a real phone.
+- The short toolbar labels (Fit, Split, Shift) read naturally in Vietnamese on the phone.
+- The tap-hint chips and the Display panel over real pages, in portrait and landscape.

@@ -40,14 +40,17 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.proviewer.app.R
 import com.proviewer.app.engine.TileSource
 import com.proviewer.app.reader.Direction
 import com.proviewer.app.reader.EDGE_PULL_DP
@@ -60,6 +63,9 @@ import com.proviewer.app.reader.TapGate
 import com.proviewer.app.reader.WEBTOON_PAGE_SCROLL
 import com.proviewer.app.reader.WebtoonAutomation
 import com.proviewer.app.reader.tapZoneAction
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.FlowPreview
@@ -69,9 +75,6 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.math.abs
-import kotlin.math.roundToInt
 
 /**
  * A command the reader sends the Webtoon viewport. Emitted by the ViewModel's page-turn API while
@@ -113,9 +116,6 @@ private const val ZOOM_MS = 200
 
 /** Flings below this screen-px/s velocity (e.g. the tail of a tap) do not start a decay. */
 private const val MIN_FLING_VELOCITY = 50f
-
-/** The reason a page whose size probe failed shows under its "Page n" label. */
-private const val PROBE_FAILED_REASON = "size probe failed"
 
 /** The scroll offset (1x px) within which the column's top counts as shown. */
 private const val EDGE_EPSILON = 0.5
@@ -270,6 +270,10 @@ fun WebtoonViewport(
     val lineStep = with(density) { 20.sp.toPx() }
     // Read at draw time; a probe failure reaches the draw through the layout rebuild it triggers.
     val probeFailed = remember(vm) { { page: Int -> vm.sizes?.failed(page) == true } }
+    // The placeholder's text is drawn on the canvas: resolve it here, where resources are reachable.
+    val resources = LocalContext.current.resources
+    val pageTitle = remember(resources) { { page: Int -> resources.getString(R.string.reader_page_error_title, page + 1) } }
+    val probeFailedReason = stringResource(R.string.reader_page_probe_failed)
 
     fun cancelAnim() {
         animJob.value?.cancel()
@@ -758,7 +762,7 @@ fun WebtoonViewport(
                 )
             }
             .drawBehind {
-                drawWebtoon(session, settledLevel, titlePaint, reasonPaint, lineStep, probeFailed) {
+                drawWebtoon(session, settledLevel, titlePaint, reasonPaint, lineStep, probeFailed, pageTitle, probeFailedReason) {
                     probe.onPlaceholderDrawn()
                 }
             },
@@ -793,7 +797,8 @@ private class PinchBasis(val span: Float, val zoom: Float)
  * The draw-phase body: failed pages' error placeholders first, then the dark under-layer for
  * visible areas no ready tile covers, then the tiles (1x underneath while zoomed, settled level
  * over them). A failed page is one whose tile render failed ([TileManager.failedPages], with the
- * engine's reason) or whose size probe failed ([probeFailed], "size probe failed"). [onPlaceholder]
+ * engine's reason) or whose size probe failed ([probeFailed], shown as [probeFailedReason]). The page
+ * label is [pageTitle]. [onPlaceholder]
  * fires once per frame that drew a placeholder in the visible area.
  */
 private fun DrawScope.drawWebtoon(
@@ -803,6 +808,8 @@ private fun DrawScope.drawWebtoon(
     reasonPaint: Paint,
     lineStep: Float,
     probeFailed: (Int) -> Boolean,
+    pageTitle: (Int) -> String,
+    probeFailedReason: String,
     onPlaceholder: () -> Unit,
 ) {
     val layout = session.layout
@@ -900,7 +907,7 @@ private fun DrawScope.drawWebtoon(
 
     /** Why [page] shows the error placeholder, or null when it does not. */
     fun failureReason(page: Int): String? =
-        failedPages[page] ?: if (probeFailed(page)) PROBE_FAILED_REASON else null
+        failedPages[page] ?: if (probeFailed(page)) probeFailedReason else null
 
     // Failed pages: the error placeholder with the page number and the failure's reason.
     for (page in visible) {
@@ -910,7 +917,7 @@ private fun DrawScope.drawWebtoon(
         val bottom = top + layout.height(page)
         drawBand(top, bottom)
         val cy = (screenY(maxOf(top, y0)) + screenY(minOf(bottom, y1))) / 2f
-        drawContext.canvas.nativeCanvas.drawText("Page ${page + 1}", size.width / 2f, cy - lineStep / 2, titlePaint)
+        drawContext.canvas.nativeCanvas.drawText(pageTitle(page), size.width / 2f, cy - lineStep / 2, titlePaint)
         drawContext.canvas.nativeCanvas.drawText(reason, size.width / 2f, cy + lineStep, reasonPaint)
     }
 
