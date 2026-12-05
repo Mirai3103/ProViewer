@@ -81,6 +81,16 @@ class ReadingSettingsFlowTest {
         scenario!!.onActivity { it.onBackPressedDispatcher.onBackPressed() }
     }
 
+    /** Back closes an open reader overlay first, so leaving the reader takes a second Back. */
+    private fun leaveReader(vm: ReaderViewModel) {
+        if (vm.state?.overlayVisible == true) {
+            back()
+            composeRule.waitUntil(10_000) { vm.state?.overlayVisible == false }
+            composeRule.waitForIdle()
+        }
+        back()
+    }
+
     private fun seriesUri(title: String): String = runBlocking {
         libraryDao.seriesSummaries().first().first { it.title == title }.uri
     }
@@ -141,7 +151,7 @@ class ReadingSettingsFlowTest {
         assertNull(stored.split)
         assertNull(stored.shift)
 
-        back()
+        leaveReader(first)
         val second = openChapterFromSeries("Chapter 2")
         assertEquals(LayoutChoice.TwoPage, second.state!!.layoutChoice)
         assertEquals(Direction.Rtl, second.state!!.direction)
@@ -160,8 +170,9 @@ class ReadingSettingsFlowTest {
     @Test
     fun standalone_book_has_its_own_entry() {
         launch()
-        overrideAlphaLayoutAndDirection(openChapter("Alpha", "Chapter 1"))
-        back() // series
+        val vm0 = openChapter("Alpha", "Chapter 1")
+        overrideAlphaLayoutAndDirection(vm0)
+        leaveReader(vm0) // series
         back() // library
 
         waitForTag("series-Oneshot")
@@ -196,7 +207,7 @@ class ReadingSettingsFlowTest {
         composeRule.onNodeWithTag("reader-layout-TwoPage").performClick()
         val alpha = seriesUri("Alpha")
         awaitStored { runBlocking { settingsDao.overridesOnce(alpha) }?.layout == LayoutChoice.TwoPage }
-        back() // series
+        leaveReader(first) // series
         back() // library
 
         waitForTag("library-overflow")

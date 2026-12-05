@@ -416,8 +416,9 @@ NavViewModelRestoreTest 1.
 3. `quick_double_turn_by_taps_moves_two_units` spaces taps past the double-tap timeout (400 ms; the plan's 150 ms was inside
    it, which is a double-tap zoom).
 4. A Webtoon fling pinned at the column edge ends at once, so the next tap is not swallowed.
-5. With tap zones Off, a page tap closes an open overlay (final review). Back is unchanged: it still exits the reader with the
-   overlay open (owner question below).
+5. With tap zones Off, a page tap closes an open overlay (final review). Back closes an open overlay first and leaves the
+   reader only once the overlay is hidden (owner decision 2026-12-05; one `BackHandler` in `ReaderScreen`, pinned by
+   `OverlayTest.system_back_closes_the_overlay_first_then_leaves_the_reader`).
 6. The menu button pads by safeDrawing union safeGestures + 16 dp (clear of the back-gesture edge while bars are hidden); full
    opacity while pressed.
 7. The hint waits until the stored controls have loaded; it never shows in the in-app benchmark host (`showTapHint = false`).
@@ -438,7 +439,7 @@ NavViewModelRestoreTest 1.
 - The button's position and opacity over real pages.
 - The Vietnamese copy.
 - With Off, closing the menu by tapping the page feels right.
-- Owner question: should Back close an open overlay first instead of leaving the reader?
+- Back closes an open overlay first, then leaves the reader (owner decision 2026-12-05): check it feels right.
 
 ### Owner hand-off
 

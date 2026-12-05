@@ -112,6 +112,27 @@ class OverlayTest {
     }
 
     @Test
+    fun system_back_closes_the_overlay_first_then_leaves_the_reader() {
+        launch().use { scenario ->
+            val vm = grabVm(scenario)
+            awaitAttached(vm)
+            toggleOverlay(vm, true)
+
+            // First Back: the overlay closes and the reader stays.
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            composeRule.waitUntil(10_000) { vm.state?.overlayVisible == false }
+            composeRule.waitForIdle()
+            assertEquals(true, topRoute(scenario) is Route.Reader)
+            composeRule.onNodeWithTag("reader-overlay").assertDoesNotExist()
+
+            // Second Back, with the overlay hidden: the reader is left.
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            composeRule.waitUntil(10_000) { topRoute(scenario) == Route.FirstRun }
+            composeRule.onNodeWithTag("reader-root").assertDoesNotExist()
+        }
+    }
+
+    @Test
     fun hidden_overlay_is_not_composed() {
         launch().use { scenario ->
             val vm = grabVm(scenario)

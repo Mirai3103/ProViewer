@@ -180,7 +180,11 @@ fun ReaderScreen(
     }
     LaunchedEffect(automation) { onAutomation(automation) }
 
-    BackHandler(onBack = onBack)
+    // Back closes an open overlay first and leaves the reader only once the overlay is hidden
+    // (owner decision, Phase 4c). One handler, so no ordering between handlers is relied on.
+    BackHandler {
+        if (vm.state?.overlayVisible == true) vm.hideOverlay() else onBack()
+    }
 
     Box(
         Modifier
