@@ -66,7 +66,8 @@ data class AboutInfo(val appVersion: String, val coreVersion: String)
  * Reader controls section edits the global [controls] (tap-zone preset, menu button) through
  * [onControlsChange]; it is left out when [controls] is null (the default, for hosts without
  * reader controls: the app always passes the stored value). The About section (app and core
- * versions) closes the list and is left out when [about] is null.
+ * versions and a privacy-policy link, [onOpenPrivacy]) closes the list and is left out when [about]
+ * is null.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -83,6 +84,7 @@ fun SettingsScreen(
     controls: ReaderControls? = null,
     onControlsChange: (ReaderControls) -> Unit = {},
     about: AboutInfo? = null,
+    onOpenPrivacy: () -> Unit = {},
 ) {
     // The root awaiting confirmation, by tree URI so it survives rotation.
     var pendingRemoveUri by rememberSaveable { mutableStateOf<String?>(null) }
@@ -224,6 +226,12 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier.testTag("about-core-version"),
                         )
+                        TextButton(
+                            onClick = onOpenPrivacy,
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("about-privacy"),
+                        ) {
+                            Text(stringResource(R.string.about_privacy_policy))
+                        }
                     }
                 }
             }

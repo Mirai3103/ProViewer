@@ -27,7 +27,7 @@ class StartupBenchmark {
 
     @Test
     fun startup() = benchmarkRule.measureRepeated(
-        packageName = "com.proviewer.app",
+        packageName = "com.laffy.proviewer",
         metrics = listOf(StartupTimingMetric(), FrameTimingMetric()),
         iterations = 10,
         startupMode = StartupMode.COLD,
@@ -40,7 +40,7 @@ class StartupBenchmark {
 
     @Test
     fun core_version_survives_r8() = benchmarkRule.measureRepeated(
-        packageName = "com.proviewer.app",
+        packageName = "com.laffy.proviewer",
         metrics = listOf(StartupTimingMetric()),
         iterations = 1,
         startupMode = StartupMode.COLD,

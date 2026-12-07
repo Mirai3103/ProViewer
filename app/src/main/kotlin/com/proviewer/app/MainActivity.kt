@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.util.Log
 import android.view.KeyEvent
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -77,6 +78,7 @@ import com.proviewer.app.reader.display.ReaderDisplay
 import com.proviewer.app.reader.keyAction
 import com.proviewer.app.reader.startPositionFor
 import com.proviewer.app.ui.ProViewerTheme
+import com.proviewer.app.ui.openPrivacyPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
@@ -284,6 +286,11 @@ class MainActivity : ComponentActivity() {
                     controls = readerControls.controls,
                     onControlsChange = readerControls.update,
                     about = AboutInfo(BuildConfig.VERSION_NAME, engineVersion()),
+                    onOpenPrivacy = {
+                        if (!openPrivacyPolicy()) {
+                            Toast.makeText(this@MainActivity, R.string.no_browser, Toast.LENGTH_SHORT).show()
+                        }
+                    },
                 )
             }
             is Route.Series -> SeriesScreen(

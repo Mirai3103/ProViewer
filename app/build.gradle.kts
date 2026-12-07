@@ -51,15 +51,38 @@ android {
     }
 
     defaultConfig {
-        // PLACEHOLDER: permanent once uploaded to Play. Owner must confirm before first upload.
-        applicationId = "com.proviewer.app"
+        // Becomes permanent with the first Play upload: the applicationId can never change afterwards.
+        applicationId = "com.laffy.proviewer"
         minSdk = 29
         targetSdk = 36
         versionCode = 1
-        versionName = "0.1.0"
+        versionName = "0.9.0"
         testInstrumentationRunner = "com.proviewer.app.ProViewerTestRunner"
         buildConfigField("String", "GIT_SHA", "\"$gitSha\"")
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+    }
+
+    // Upload-key signing for Play. Driven by env vars set only by scripts/build-release.ps1; with
+    // none set, release stays unsigned. Setting PV_UPLOAD_STORE_FILE demands all four.
+    val uploadEnvNames = listOf(
+        "PV_UPLOAD_STORE_FILE",
+        "PV_UPLOAD_STORE_PASSWORD",
+        "PV_UPLOAD_KEY_ALIAS",
+        "PV_UPLOAD_KEY_PASSWORD",
+    )
+    val uploadSigning = if (System.getenv("PV_UPLOAD_STORE_FILE") != null) {
+        val values = uploadEnvNames.associateWith { name ->
+            System.getenv(name)?.takeIf { it.isNotEmpty() }
+                ?: throw GradleException("Release signing: missing $name")
+        }
+        signingConfigs.create("upload") {
+            storeFile = file(values.getValue("PV_UPLOAD_STORE_FILE"))
+            storePassword = values.getValue("PV_UPLOAD_STORE_PASSWORD")
+            keyAlias = values.getValue("PV_UPLOAD_KEY_ALIAS")
+            keyPassword = values.getValue("PV_UPLOAD_KEY_PASSWORD")
+        }
+    } else {
+        null
     }
 
     buildTypes {
@@ -75,6 +98,7 @@ android {
         release {
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            if (uploadSigning != null) signingConfig = uploadSigning
         }
     }
 

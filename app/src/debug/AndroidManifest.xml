@@ -4,7 +4,7 @@
     <!-- Test-only content provider, compiled into the debug variant only. It runs in the app's
          own process (the instrumentation process), so it shares the app classpath and UID and can
          serve the corpus generated into the app cache. Declaring it in the androidTest APK instead
-         would start a separate `com.proviewer.app.test` process whose classloader lacks the app's
+         would start a separate `com.laffy.proviewer.test` process whose classloader lacks the app's
          Kotlin stdlib and classes (see task-5 report, "Provider process/classloader finding"). -->
     <application>
         <provider

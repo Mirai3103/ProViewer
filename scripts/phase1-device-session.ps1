@@ -38,7 +38,7 @@
 #            -> docs/perf/baselines/phase1-engine-bench-<date>-run{1,2,3}.txt  (every bench id must appear)
 #   pvcli    4 x `pvcli read --fit 1080x2378` (mixed-small, huge-single, webtoon-long, screentone --cache-mb 64)
 #            -> docs/perf/baselines/phase1-pvcli-<name>-<date>.txt. The mixed-small run is also Task 9 Step 5.
-#   meminfo  `dumpsys meminfo com.proviewer.app` TOTAL PSS of the Phase 0 app (read only; installs nothing)
+#   meminfo  `dumpsys meminfo com.laffy.proviewer` TOTAL PSS of the Phase 0 app (read only; installs nothing)
 #            -> docs/perf/baselines/phase0-app-meminfo-<date>.txt. The app's presence is checked FIRST (before the
 #            long runs); if it is missing the script prints how to install it and exits 1 (unless -SkipMeminfo), and
 #            it exits 1 at the end if the capture is missing.
@@ -65,7 +65,7 @@ param(
 $ErrorActionPreference = 'Continue'
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $ReferenceModel = 'CPH2767'
-$AppPackage = 'com.proviewer.app'
+$AppPackage = 'com.laffy.proviewer'
 $Viewport = '1080x2378'
 $BenchPush = 'corpus/generated/many-pages.cbz,corpus/generated/screentone.cbz,corpus/generated/mixed-small.cbz,corpus/generated/huge-single.cbz,corpus/generated/formats-and-names.cbz'
 $BenchRuns = 3
@@ -286,7 +286,7 @@ function Invoke-SelfTest {
     Check ((Get-CoolDecision $null 38.0) -eq 'unknown') 'cool: unreadable temperature is unknown'
     Check ((Get-TotalPss "   TOTAL PSS:   123456   TOTAL RSS: 234567") -eq 123456) 'meminfo: TOTAL PSS (new format)'
     Check ((Get-TotalPss "          TOTAL    98765    1 2 3") -eq 98765) 'meminfo: TOTAL row (old format)'
-    Check ($null -eq (Get-TotalPss 'No process found for: com.proviewer.app')) 'meminfo: app not running -> null'
+    Check ($null -eq (Get-TotalPss 'No process found for: com.laffy.proviewer')) 'meminfo: app not running -> null'
     Check (Test-ModelAllowed 'CPH2767' 'CPH2767' $false) 'model: reference model allowed'
     Check (-not (Test-ModelAllowed 'sdk_gphone64_x86_64' 'CPH2767' $false)) 'model: other model refused'
     Check (Test-ModelAllowed 'Pixel' 'CPH2767' $true) 'model: -AllowOtherModel overrides'

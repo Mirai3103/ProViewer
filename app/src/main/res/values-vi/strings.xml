@@ -13,6 +13,8 @@
     <string name="settings_about">Giới thiệu</string>
     <string name="about_app_version">ProViewer %1$s</string>
     <string name="about_core_version">Core %1$s</string>
+    <string name="about_privacy_policy">Chính sách quyền riêng tư</string>
+    <string name="no_browser">Không có trình duyệt để mở liên kết</string>
     <string name="settings_folders">Thư mục</string>
     <string name="settings_add_folder">Thêm thư mục</string>
     <string name="settings_remove_folder">Xóa</string>

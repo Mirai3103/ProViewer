@@ -11,6 +11,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.proviewer.app.library.db.RootEntity
 import kotlinx.coroutines.runBlocking
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -29,6 +30,11 @@ class EngineHelloTest {
         scenario?.close()
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as ProViewerApp
         runBlocking { app.libraryDb.clearAllTables() }
+    }
+
+    @Test
+    fun installed_package_is_final() {
+        assertEquals("com.laffy.proviewer", InstrumentationRegistry.getInstrumentation().targetContext.packageName)
     }
 
     @Test

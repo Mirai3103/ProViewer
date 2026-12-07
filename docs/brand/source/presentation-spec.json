@@ -1,0 +1,39 @@
+{
+  "brand": "ProViewer",
+  "tagline": "Your comics, at full fidelity",
+  "brief": "An offline Android comic and manga reader built to be faster, sharper and more modern than the old guard. The mark must work first as an adaptive and themed launcher icon, stay readable at 16 px, and avoid the category clichés (open books, eyes, magnifiers, a P in a circle).",
+  "adjectives": ["fast", "crisp", "modern", "content-first"],
+  "criteria": "Distinct from blue reader icons, recognisable at 16 px, works in one colour and as an Android themed icon.",
+  "industry": "consumer-app",
+  "nav": ["Library", "Reader", "Settings"],
+  "brand_color": "#E0402A",
+  "tile_color": "#E0402A",
+  "greyscale": false,
+  "final": true,
+  "designer": "ProViewer",
+  "round": 2,
+  "concepts": [
+    {
+      "name": "Panel P",
+      "symbol": "../logo/proviewer-symbol-color.svg",
+      "lockup": "../logo/proviewer-horizontal-color.svg",
+      "stacked": "../logo/proviewer-stacked-color.svg",
+      "symbol_on_dark": "../logo/proviewer-symbol-reversed.svg",
+      "lockup_on_dark": "../logo/proviewer-horizontal-on-dark.svg",
+      "stacked_on_dark": "../logo/proviewer-stacked-on-dark.svg",
+      "idea": "A manga page whose panel layout spells P: the missing panel is the letter.",
+      "rationale": [
+        "Says 'comic reader' through panels and gutters, without drawing a book",
+        "One 16-unit gutter and one 36-unit corner radius build the whole mark",
+        "Panel Vermilion stands apart from the blue reader apps on a home screen",
+        "Gutters seed the system: page transitions, loading states, empty-library art"
+      ]
+    }
+  ],
+  "recommendation": "Panel P in Panel Vermilion with white on the launcher tile; Manrope Bold wordmark with a square panel i-dot.",
+  "next_steps": [
+    "Check the launcher icon on the device (adaptive mask and themed icon)",
+    "Upload play-store-icon-512.png with the Play listing",
+    "Run a trademark search before release"
+  ]
+}
