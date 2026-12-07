@@ -498,3 +498,65 @@ One Important finding, fixed: the first toolbar test could not fail (bounds are 
 - The Fit and Split menus on a real phone.
 - The short toolbar labels (Fit, Split, Shift) read naturally in Vietnamese on the phone.
 - The tap-hint chips and the Display panel over real pages, in portrait and landscape.
+
+## Phase 4c part 3 exit
+
+Branch `phase-4c-part3` (from master 12e45ca), 2026-12-07. Spec: `docs/superpowers/specs/2026-12-06-phase-4c-part3-design.md`. Plan: `docs/superpowers/plans/2026-12-06-phase-4c-part3.md`.
+
+### Findings fixed (UI/UX audit batches 3 and 4)
+
+- A2 Screen changes animate. Library, Series and Settings use a shared-axis slide plus fade (forward from the end edge, back from the start edge, mirrored in RTL); into and out of the Reader and the Benchmark screen it is a plain fade, so the black reader never shows a sliding light surface. Next chapter (Reader to Reader) has no transition and keeps the same reader composition. Back pressed while a forward transition is still running shows the Library with its grid scroll kept.
+- B1 Settings has the same top app bar as Series; its title is a heading for TalkBack.
+- A6 Each chapter row has a trailing ⋮ button (48 dp, "More options for <title>") that opens the Mark read / Mark unread menu; long-press on the row still opens it. The menu is anchored at the button.
+- B2 "ProViewer core x.y" is gone from Library and First run. Settings ends with an About section: the app version and the core version (`about-core-version`).
+- Sort (C1) The Library has a sort control ("Sort: Recently read" or "Sort: Name", menu with the current one checked, tag `library-sort`); the default is Recently read. The choice is stored in `global_settings.librarySort` (database v3 to v4, auto-migration, schema `4.json`). Recently read puts series with reading first (newest first), then the rest by name; marking a chapter read or unread from a list never moves a series. With no reading at all it is plain name order. The grid waits for the stored sort, so a launch with "Name" stored never shows the Recent order first. If the first read of the setting fails, the sort falls back to Recent so the Library is not blank and the launch scan still runs.
+- C2 Progress on tiles and on the Continue card. A series tile has a thin bar (chapters read / chapters); a standalone book has one by page; the bar is hidden when nothing is read or the page count is unknown. The Continue card has the cover and a page bar. The bars are decorative for TalkBack (the read marker already carries the state). Tiles in one row keep equal heights with or without a bar.
+
+Whole-branch review fixes: the system bars no longer flicker when leaving the reader (`ReaderWindowEffects` is composed only while a Reader is on top, so the bars come back at once and not at the end of the fade); the Recent fallback when the sort can't be read; even tile heights (the bar's space is always reserved); the chapter menu anchored at its ⋮ button (and the dead 8 dp strip beside the button gone).
+
+### Gates
+
+| Gate | Result |
+|------|--------|
+| JVM `:app:testDebugUnitTest --rerun-tasks` | 245/245 (0 failures, 0 errors, 0 skipped; 230 before) |
+| Instrumented `:app:connectedDebugAndroidTest`, full run on a clean install (AVD `ProViewer_API37`, headless, SwiftShader, emulator-5554) | 242/242 across 30 classes (0 failures, 0 errors, 0 skipped; 222 before). Run took 13 min |
+| `:app:assembleRelease :benchmark:assemble` | OK (unsigned release APK 8,917,144 bytes) |
+| `scripts/check-16kb.ps1 -Apk app/build/outputs/apk/release/app-release-unsigned.apk` | OK, all native libraries 16 KB aligned |
+| `scripts/check-release-clean.ps1 -Apk` on the same APK | OK, no benchmark code in the release APK |
+
+New tests (JVM +15; instrumented +20: 22 added, 2 replaced):
+
+- JVM: `RouteMotionTest` (5: forward push, back pop, fade into and out of the reader, no motion for next chapter, replace-all fades) and `LibraryOrderTest` (10: Recent order, no-reading name order, ties, Name ignores last read, series progress, nothing read, standalone progress, page 0, unknown count, fully read).
+- Instrumented, `LibraryFlowTest`: `series_push_animates`, `back_during_forward_transition`, `leaving_the_reader_fades_without_the_opening_indicator`, `leaving_the_reader_brings_the_system_bars_back_during_the_fade`, `settings_title_is_heading_and_shows_about`, `library_has_no_engine_version` (replaces the footer test), `chapter_menu_button_marks_read`, `chapter_menu_opens_at_its_button`, `sort_control_switches_and_persists`, `continue_card_shows_cover_and_progress`, `tile_progress_bar_shows_for_read_series`, `tiles_in_a_row_keep_the_same_height_with_or_without_a_bar`.
+- Instrumented, other classes: `EngineHelloTest.settings_about_shows_engine_version` (replaces the main-screen check; it seeds a library and opens Settings, because Settings is not reachable from First run), `MigrationTest.migrate_3_to_4_adds_library_sort`, `LibraryDaoTest` (`summary_last_read_ignores_marked_only`, `summary_first_chapter_progress`), and the new class `LibrarySortStoreTest` (6: row created on update, other columns kept, missing row loads as Recent, stored sort loads, update before load wins, failed read falls back to Recent).
+
+### Benchmark proof (decision)
+
+B2 removed the first-screen core-version text that `StartupBenchmark` used as the release-build proof that uniffi/JNA survives R8. The proof now lives on the Benchmark screen: the new test `core_version_survives_r8` opens it and waits for `benchmark-core-version`. It is its own test with `iterations = 1` and `StartupTimingMetric` only, so `startup()` ends at the first-screen wait as before and its frame metrics stay comparable (a first version put the Benchmark-screen navigation inside `startup()` and added menu and transition frames to `FrameTimingMetric`). It is a pass/fail proof, not a startup measurement; ignore the single timing it emits. Like the `testTagsAsResourceId` added on the Library overflow popup, it is compile-checked only (`:benchmark:assemble`) and has never been run: no benchmark ran on any device in this phase.
+
+### Limits
+
+- Compile-checked only, never run: `StartupBenchmark` (including `core_version_survives_r8`) and the popup `testTagsAsResourceId`.
+- Visuals not checked on a device: the transitions, the bars over real covers, the chapter menu position (button and long-press, including at the end edge), Settings in landscape with a display cutout (it now uses the Scaffold's default insets, not `safeDrawing`).
+- If the stored sort is Name and its first read fails, the grid shows Recent (failure path only; accepted over a blank Library).
+- `leaving_the_reader_brings_the_system_bars_back_during_the_fade` polls window insets in real time while the compose clock is paused; the exit via the overlay back button is not pinned separately from system Back. The tile-height test assumes the two seeded series share the first row and have one-line titles.
+- Deferred minors (final review: stay deferred):
+  - Navigation: the outgoing screen stays hit-testable during the slide, so a fast double tap could push twice; a Series re-pushed while still exiting loses its saved-scroll registration (narrow timing); `stack.toList()` is built twice per recomposition; the Benchmark route's own Back handler stays active during its exit fade.
+  - Settings and benchmark: `engineVersion()` is called on every Settings recomposition (could be `remember`ed); `AboutInfo` import out of order in `MainActivity`; `StartupBenchmark` clicks the Library overflow without a wait guard.
+  - Chapter row: `ChapterItem.onLongClick` now also serves the button (rename to `onOpenMenu`); a duplicate `heightIn(min = 56.dp)` on the outer and inner row.
+  - Sort: `LibrarySortStore` is a third copy of the state/pending/drain machinery of `ReaderControlsStore` and `DisplayStore` and is not in the cross-store test; the first-chapter lookup is repeated in three subqueries; `update_before_load_wins` does not reliably pin the race; the `LibraryFlowTest` tear-down sort reset gives up silently after 10 s; the check mark in the sort menu is not asserted; `recreate()` does not exercise loading the sort from the database; the sort popup has no `testTagsAsResourceId` (UiAutomator only).
+  - Tiles and Continue card: the Continue card's cover placeholder letter is read by TalkBack (`clearAndSetSemantics` on the cover); the Continue cover is looked up from `all` (O(n)) while the title comes from the series query; no UI test for a loose file without a cover, an unknown page count, or a standalone tile bar; import order in `LibraryScreen.kt`.
+
+### Review (whole branch, opus)
+
+Verdict "with fixes". Important, fixed: (1) the system bars flickered or jumped when leaving the reader; (2) a failed first read of the sort left the Library blank and the launch scan never ran. Bundled minors, fixed: uneven tile heights and the chapter menu anchor with the dead 8 dp strip. The re-review of the fix wave found all four addressed and no new breakage. Per-task reviews also caught and fixed: the reader's exit fade showing the opening spinner (and a second Back handler), the missing scroll-kept assertion in the back-during-transition test, and the R8 proof placed inside the startup frames (see above). The remaining minors are listed under Limits.
+
+### Owner checkpoints (not machine-verified)
+
+- Transition feel on the phone, including the grey mid-point of the cross-fade into the black reader.
+- The sort default (Recently read) feels right with the real library of about 20 series; Name still works and sticks across restarts.
+- Tile and Continue-card progress bars over real covers, and that the tile rows still line up.
+- The Vietnamese labels (sort control and menu, "More options for <title>", the About section, Settings title).
+- System bars when leaving the reader, via both the overlay back button and system Back.
+- Where the chapter menu appears for the ⋮ button and for long-press (long-press at the end edge).
+- Settings in landscape with a display cutout.

@@ -47,7 +47,7 @@ import com.proviewer.app.library.db.ChapterRow
 /**
  * One series: header (cover, title, chapter and read counts), the primary Continue / Start
  * button, and the chapters in order with their state (`page / count`, a check mark once read).
- * Long-press a chapter for Mark read / Mark unread.
+ * Long-press a chapter, or tap its menu button, for Mark read / Mark unread.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -150,14 +150,23 @@ private fun ChapterItem(
     onMark: (Boolean) -> Unit,
 ) {
     val title = row.chapter.title
-    Box {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .testTag("chapter-$title"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        // The row itself and the menu button are separate targets, so a screen reader can
+        // reach the button instead of it being merged into the row.
         Row(
             modifier = Modifier
-                .fillMaxWidth()
+                .weight(1f)
                 .heightIn(min = 56.dp)
                 .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-                .padding(horizontal = 16.dp)
-                .testTag("chapter-$title"),
+                // The row's end padding (not the button's) keeps the state 8 dp from the button,
+                // so no strip between them goes unhandled.
+                .padding(start = 16.dp, end = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(title, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
@@ -175,17 +184,24 @@ private fun ChapterItem(
                 )
             }
         }
-        DropdownMenu(expanded = menuOpen, onDismissRequest = onDismissMenu) {
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.chapter_mark_read)) },
-                onClick = { onMark(true) },
-                modifier = Modifier.testTag("chapter-mark-read"),
-            )
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.chapter_mark_unread)) },
-                onClick = { onMark(false) },
-                modifier = Modifier.testTag("chapter-mark-unread"),
-            )
+        // The menu is anchored at the button, so it opens at the row's end edge (a long press on
+        // the row opens it there too).
+        Box {
+            IconButton(onClick = onLongClick, modifier = Modifier.testTag("chapter-more-$title")) {
+                Icon(AppIcons.MoreVert, contentDescription = stringResource(R.string.chapter_more, title))
+            }
+            DropdownMenu(expanded = menuOpen, onDismissRequest = onDismissMenu) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.chapter_mark_read)) },
+                    onClick = { onMark(true) },
+                    modifier = Modifier.testTag("chapter-mark-read"),
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.chapter_mark_unread)) },
+                    onClick = { onMark(false) },
+                    modifier = Modifier.testTag("chapter-mark-unread"),
+                )
+            }
         }
     }
 }

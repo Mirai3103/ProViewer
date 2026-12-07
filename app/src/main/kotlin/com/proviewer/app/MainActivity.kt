@@ -11,8 +11,18 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.annotation.VisibleForTesting
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -24,9 +34,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.proviewer.app.bench.VariantFeatures
@@ -35,11 +49,15 @@ import com.proviewer.app.library.LibraryScreen
 import com.proviewer.app.library.LibraryViewModel
 import com.proviewer.app.library.OpeningChapter
 import com.proviewer.app.library.SeriesScreen
+import com.proviewer.app.library.AboutInfo
 import com.proviewer.app.library.SettingsScreen
 import com.proviewer.app.nav.FolderError
 import com.proviewer.app.nav.NavStack
 import com.proviewer.app.nav.NavViewModel
 import com.proviewer.app.nav.Route
+import com.proviewer.app.nav.RouteMotion
+import com.proviewer.app.nav.motionKey
+import com.proviewer.app.nav.routeMotion
 import com.proviewer.app.library.db.ChapterEntity
 import com.proviewer.app.library.db.LibraryDao
 import com.proviewer.app.open.BookOpener
@@ -64,6 +82,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import uniffi.proviewer_core.engineVersion
 
 /**
  * Single Activity hosting every screen through a saveable [NavStack] (no navigation library).
@@ -186,11 +205,34 @@ class MainActivity : ComponentActivity() {
             kept.clear()
             kept.addAll(onStack)
         }
-        val route = stack.top
-        if (route is Route.Reader || route is Route.Benchmark) {
-            RouteContent(stack, route)
-        } else {
-            saveable.SaveableStateProvider(route.toString()) { RouteContent(stack, route) }
+        val motion = MaterialTheme.motionScheme
+        val spatial = motion.defaultSpatialSpec<IntOffset>()
+        val effects = motion.defaultEffectsSpec<Float>()
+        val sign = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1 else 1
+        AnimatedContent(
+            targetState = stack.toList(),
+            contentKey = { motionKey(it.last()) },
+            transitionSpec = {
+                // Shared axis: the screens slide a fifth of the width while they cross-fade.
+                when (routeMotion(initialState, targetState)) {
+                    RouteMotion.Forward ->
+                        (slideInHorizontally(spatial) { w -> sign * w / 5 } + fadeIn(effects)) togetherWith
+                            (slideOutHorizontally(spatial) { w -> -sign * w / 5 } + fadeOut(effects))
+                    RouteMotion.Back ->
+                        (slideInHorizontally(spatial) { w -> -sign * w / 5 } + fadeIn(effects)) togetherWith
+                            (slideOutHorizontally(spatial) { w -> sign * w / 5 } + fadeOut(effects))
+                    RouteMotion.Fade -> fadeIn(effects) togetherWith fadeOut(effects)
+                    RouteMotion.None -> EnterTransition.None togetherWith ExitTransition.None
+                }
+            },
+            label = "route",
+        ) { routes ->
+            val route = routes.last()
+            if (route is Route.Reader || route is Route.Benchmark) {
+                RouteContent(stack, route)
+            } else {
+                saveable.SaveableStateProvider(route.toString()) { RouteContent(stack, route) }
+            }
         }
     }
 
@@ -241,6 +283,7 @@ class MainActivity : ComponentActivity() {
                     onDefaultsChange = app.readingSettings::setGlobal,
                     controls = readerControls.controls,
                     onControlsChange = readerControls.update,
+                    about = AboutInfo(BuildConfig.VERSION_NAME, engineVersion()),
                 )
             }
             is Route.Series -> SeriesScreen(
@@ -253,7 +296,11 @@ class MainActivity : ComponentActivity() {
                 // The reader's window state (screen on, immersive bars, brightness) spans the
                 // opening frame and the reader, so a chapter change (the book is dropped and the
                 // next one opens) never drops it in between. The bars stay hidden while opening.
-                ReaderWindowEffects(barsVisible = readerViewModel.state?.overlayVisible == true)
+                // Only the live top reader applies it: an exiting one (still composed during the
+                // fade, its book already dropped) would hide the bars again, so they return at once.
+                if (stack.top is Route.Reader) {
+                    ReaderWindowEffects(barsVisible = readerViewModel.state?.overlayVisible == true)
+                }
                 // No book attached: a library chapter was just tapped, or the process was killed
                 // and this route was restored. Open it with the position saved in the database.
                 LaunchedEffect(route) {
@@ -261,7 +308,11 @@ class MainActivity : ComponentActivity() {
                         openInReader(Uri.parse(route.uri), route.progressKey, persistGrant = false)
                     }
                 }
-                if (readerViewModel.state == null) {
+                if (stack.top !is Route.Reader) {
+                    // This reader is fading out: the book is already dropped, so show plain black
+                    // instead of the opening indicator (and its Back handler).
+                    Box(Modifier.fillMaxSize().background(Color.Black))
+                } else if (readerViewModel.state == null) {
                     OpeningChapter(
                         error = readerViewModel.openError,
                         copyProgress = readerViewModel.copyProgress,

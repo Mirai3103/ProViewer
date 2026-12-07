@@ -26,13 +26,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.proviewer.app.R
-import uniffi.proviewer_core.engineVersion
 
 /**
  * Shown when no folder is granted yet: pick a comics folder (primary) or open a single file
  * (secondary). [onBenchmark] is non-null only in bench-enabled builds. The open's error and copy
- * progress show here because this is the screen that started the open. The engine version stays
- * in the footer (the Phase 0 macrobenchmark looks for `ProViewer core `).
+ * progress show here because this is the screen that started the open.
  */
 @Composable
 fun FirstRunScreen(
@@ -86,10 +84,5 @@ fun FirstRunScreen(
             }
             OpenStatus(error = error, copyProgress = copyProgress, onCancelCopy = onCancelCopy)
         }
-        Text(
-            text = stringResource(R.string.engine_version_footer, engineVersion()),
-            modifier = Modifier.testTag("engine-version"),
-            style = MaterialTheme.typography.bodySmall,
-        )
     }
 }

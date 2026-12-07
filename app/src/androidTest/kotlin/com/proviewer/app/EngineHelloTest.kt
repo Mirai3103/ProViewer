@@ -4,8 +4,11 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
+import com.proviewer.app.library.db.RootEntity
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertTrue
@@ -14,8 +17,8 @@ import org.junit.Test
 import uniffi.proviewer_core.engineVersion
 
 class EngineHelloTest {
-    // The first-run screen (with the version footer) only shows for an empty library, so the DB is
-    // cleared before the Activity launches (an AndroidComposeRule would launch it first).
+    // Settings (with the About section) is reachable from the Library, not from First run, so a
+    // library is seeded before the Activity launches (an AndroidComposeRule would launch it first).
     @get:Rule
     val composeRule = createEmptyComposeRule()
 
@@ -24,6 +27,8 @@ class EngineHelloTest {
     @After
     fun tearDown() {
         scenario?.close()
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as ProViewerApp
+        runBlocking { app.libraryDb.clearAllTables() }
     }
 
     @Test
@@ -32,14 +37,32 @@ class EngineHelloTest {
     }
 
     @Test
-    fun main_screen_shows_engine_version() {
+    fun settings_about_shows_engine_version() {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as ProViewerApp
-        runBlocking { app.libraryDb.libraryDao().rootList().forEach { app.libraryDb.libraryDao().removeRoot(it.treeUri) } }
-        scenario = ActivityScenario.launch(MainActivity::class.java)
-        composeRule.waitUntil(10_000) {
-            composeRule.onAllNodes(hasTestTag("engine-version")).fetchSemanticsNodes().isNotEmpty()
+        val rootUri = TestTree.treeUri("fixture").toString()
+        runBlocking {
+            TestTree.reset()
+            app.libraryDb.clearAllTables()
+            app.libraryDb.libraryDao().upsertRoot(RootEntity(rootUri, "fixture", true, 1L))
+            // Consume the once-per-process launch scan so it cannot run during the test, then scan.
+            app.requestInitialScan()
+            app.scanner.requestScan()
+            app.scanner.awaitIdle()
         }
-        composeRule.onNodeWithTag("engine-version")
+        scenario = ActivityScenario.launch(MainActivity::class.java)
+        waitForTag("library-overflow")
+        composeRule.onNodeWithTag("library-overflow").performClick()
+        waitForTag("library-settings")
+        composeRule.onNodeWithTag("library-settings").performClick()
+        waitForTag("settings-list")
+        composeRule.onNodeWithTag("settings-list").performScrollToNode(hasTestTag("about-core-version"))
+        composeRule.onNodeWithTag("about-core-version")
             .assertTextContains(engineVersion(), substring = true)
+    }
+
+    private fun waitForTag(tag: String) {
+        composeRule.waitUntil(30_000) {
+            composeRule.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty()
+        }
     }
 }

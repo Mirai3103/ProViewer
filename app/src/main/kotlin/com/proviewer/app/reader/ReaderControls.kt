@@ -107,7 +107,7 @@ class ReaderControlsStore(
             try {
                 writeLock.withLock {
                     val row = dao.globalOnce()
-                    dao.upsertGlobal(row?.withControls(c) ?: newRow(c))
+                    dao.upsertGlobal(row?.withControls(c) ?: newGlobalRow(c))
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -123,8 +123,8 @@ private fun GlobalSettingsEntity.toControls() = ReaderControls(tapZones, menuBut
 private fun GlobalSettingsEntity.withControls(c: ReaderControls) =
     copy(tapZones = c.tapZones, menuButton = c.menuButton, tapHintShown = c.tapHintShown)
 
-/** A first global row: the reading defaults, the display filters off and the controls [c]. */
-private fun newRow(c: ReaderControls) = DisplaySettings.Off.let { off ->
+/** A first global row: the reading defaults, the display filters off, the controls [c] and the default library sort. */
+internal fun newGlobalRow(c: ReaderControls = ReaderControls()) = DisplaySettings.Off.let { off ->
     GlobalSettingsEntity(
         layout = ReadingSettings.Default.layout,
         direction = ReadingSettings.Default.direction,

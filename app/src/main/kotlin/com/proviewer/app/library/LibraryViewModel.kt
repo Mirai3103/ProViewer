@@ -7,7 +7,6 @@ import com.proviewer.app.library.cover.CoverRequest
 import com.proviewer.app.library.db.ChapterEntity
 import com.proviewer.app.library.db.ChapterRow
 import com.proviewer.app.library.db.SeriesSummary
-import com.proviewer.app.library.scan.NaturalOrder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -19,7 +18,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
@@ -37,26 +35,35 @@ class LibraryViewModel(private val app: ProViewerApp) : ViewModel() {
     private val progressDao = app.libraryDb.progressDao()
 
     /**
-     * Series and standalone books in natural order of their titles; null until the database has
-     * answered (an empty list must not flash "empty"). Collected only while a screen shows it
-     * (plus a short grace period for rotation): the summary query reads the progress table, so
-     * while a reader is open every page turn would otherwise re-run it. The last list is kept
-     * when collection stops, so the grid is back at once. The launch scan is requested after the
-     * first answer ([ProViewerApp.requestInitialScan] does nothing on later restarts).
+     * Series and standalone books in the chosen [sort] order (recently read, or natural order of the
+     * titles); null until the database has answered and the sort is known (an empty list must not
+     * flash "empty", and the grid must never show one order and then jump to another). Collected
+     * only while a screen shows it (plus a short grace period for rotation): the summary query
+     * reads the progress table, so while a reader is open every page turn would otherwise re-run
+     * it. The last list is kept when collection stops, so the grid is back at once. The launch
+     * scan is requested after the first answer ([ProViewerApp.requestInitialScan] does nothing
+     * on later restarts).
      */
-    val series: StateFlow<List<SeriesSummary>?> = libraryDao.seriesSummaries()
-        .map { all -> all.sortedWith(compareBy(NaturalOrder) { it.title }) }
-        .onEach { app.requestInitialScan() }
-        .flowOn(Dispatchers.Default)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), null)
+    val series: StateFlow<List<SeriesSummary>?> =
+        combine(libraryDao.seriesSummaries(), app.librarySort.sort.filterNotNull(), ::sortSeries)
+            .onEach { app.requestInitialScan() }
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), null)
+
+    /** The library sort; null until it is known (the sort control stays hidden meanwhile). */
+    val sort: StateFlow<LibrarySort?> get() = app.librarySort.sort
+
+    fun setSort(s: LibrarySort) {
+        app.librarySort.update(s)
+    }
 
     /**
      * Where "Continue reading" opens, or null when there is nothing to continue. Re-resolved when
      * the latest position or the (sorted) series list changes; idle with the screens.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
-    val continueTarget: StateFlow<ContinueTarget?> = combine(progressDao.latest(), series.filterNotNull()) { latest, _ -> latest }
-        .mapLatest { latest ->
+    val continueTarget: StateFlow<ContinueTarget?> = combine(progressDao.latest(), series.filterNotNull(), ::Pair)
+        .mapLatest { (latest, all) ->
             latest ?: return@mapLatest null
             val chapter = libraryDao.chapter(latest.uri)
             val series = chapter?.let { libraryDao.series(it.seriesUri).first() }
@@ -64,7 +71,10 @@ class LibraryViewModel(private val app: ProViewerApp) : ViewModel() {
             continueTarget(
                 latest, chapter, series?.title?.takeUnless { series.standalone }, next,
                 rootAvailable = series?.rootAvailable ?: true,
-            )
+            )?.let { target ->
+                // The cover is the series of the chapter that opens (the next chapter is in the same series).
+                target.copy(cover = chapter?.let { c -> all.firstOrNull { it.uri == c.seriesUri } })
+            }
         }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), null)

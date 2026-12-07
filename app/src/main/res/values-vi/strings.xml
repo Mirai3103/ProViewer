@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="engine_version_footer">ProViewer core %1$s</string>
     <string name="first_run_headline">Đọc truyện từ thư mục của bạn</string>
     <string name="first_run_pick_folder">Chọn thư mục truyện</string>
     <string name="first_run_open_file">Mở một file lẻ</string>
@@ -11,6 +10,9 @@
     <string name="library_settings">Cài đặt</string>
     <string name="settings_title">Cài đặt</string>
     <string name="settings_back">Quay lại</string>
+    <string name="settings_about">Giới thiệu</string>
+    <string name="about_app_version">ProViewer %1$s</string>
+    <string name="about_core_version">Core %1$s</string>
     <string name="settings_folders">Thư mục</string>
     <string name="settings_add_folder">Thêm thư mục</string>
     <string name="settings_remove_folder">Xóa</string>
@@ -44,6 +46,9 @@
     <string name="library_continue_page_only">Trang %1$d</string>
     <string name="library_empty">Chưa tìm thấy bộ truyện nào trong thư mục của bạn. Hãy để mỗi bộ truyện trong một thư mục riêng, bên trong là các chương .cbz hoặc .zip, hoặc đặt file .cbz trực tiếp trong thư mục.</string>
     <string name="library_pick_another">Chọn thư mục khác</string>
+    <string name="library_sort_label">Sắp xếp: %1$s</string>
+    <string name="library_sort_recent">Đọc gần đây</string>
+    <string name="library_sort_name">Tên</string>
     <string name="series_unavailable">Không khả dụng</string>
     <string name="series_unavailable_message">Thư mục này hiện không khả dụng.</string>
     <string name="series_pick_again">Chọn lại</string>
@@ -57,6 +62,7 @@
     <string name="chapter_read">Đã đọc</string>
     <string name="chapter_mark_read">Đánh dấu đã đọc</string>
     <string name="chapter_mark_unread">Đánh dấu chưa đọc</string>
+    <string name="chapter_more">Tùy chọn khác cho %1$s</string>
     <string name="open_back_to_library">Về thư viện</string>
     <string name="reader_opening">Đang mở…</string>
     <string name="reader_page_error_title">Trang %1$d</string>

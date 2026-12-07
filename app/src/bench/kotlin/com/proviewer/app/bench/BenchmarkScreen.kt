@@ -38,6 +38,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import uniffi.proviewer_core.engineVersion
 
 private const val TAG = "BenchmarkScreen"
 
@@ -96,6 +97,8 @@ fun BenchmarkScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text("Benchmark", style = MaterialTheme.typography.headlineSmall)
+            // Dev info that doubles as the R8/uniffi proof: StartupBenchmark waits for this tag.
+            Text("Core ${engineVersion()}", modifier = Modifier.testTag("benchmark-core-version"))
             if (result?.conditions?.isEmulator == true) {
                 Text(
                     "Emulator — not valid for performance",

@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -28,6 +30,7 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -36,6 +39,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -53,20 +57,23 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTag
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.proviewer.app.R
 import com.proviewer.app.library.db.SeriesSummary
 import kotlinx.coroutines.launch
-import uniffi.proviewer_core.engineVersion
 
 /**
  * The Library: a collapsing large app bar (rescan with a loading indicator while scanning,
  * overflow with Open file / Settings / Benchmark), the open status of a loose file, the
- * Continue-reading card, the grid of series and standalone books and the engine version as the
- * last full-width item. The grid renders from the database; the scan only adds to it.
+ * Continue-reading card and the grid of series and standalone books. The grid renders from the
+ * database; the scan only adds to it.
  *
  * Series, standalone books and chapters open through the callbacks; an unavailable folder
  * explains itself in a snackbar instead. The grid state is remembered here
@@ -90,6 +97,7 @@ fun LibraryScreen(
     val seriesOrNull by vm.series.collectAsState()
     val scanning by vm.scanning.collectAsState()
     val continueTarget by vm.continueTarget.collectAsState()
+    val sort by vm.sort.collectAsState()
     val gridState = rememberLazyGridState()
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -130,7 +138,13 @@ fun LibraryScreen(
                         IconButton(onClick = { menuOpen = true }, modifier = Modifier.testTag("library-overflow")) {
                             Icon(AppIcons.MoreVert, contentDescription = stringResource(R.string.library_more))
                         }
-                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        // The menu is its own window: expose its tags to UiAutomator (StartupBenchmark
+                        // opens the Benchmark screen through it) as the root Box in MainActivity does.
+                        DropdownMenu(
+                            expanded = menuOpen,
+                            onDismissRequest = { menuOpen = false },
+                            modifier = Modifier.semantics { testTagsAsResourceId = true },
+                        ) {
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.open_file)) },
                                 onClick = { menuOpen = false; onOpenFile() },
@@ -178,7 +192,14 @@ fun LibraryScreen(
             }
             continueTarget?.let { target ->
                 item(key = "continue", span = { GridItemSpan(maxLineSpan) }) {
-                    ContinueCard(target, onClick = { onOpenChapter(target.uri) })
+                    ContinueCard(target, vm, onClick = { onOpenChapter(target.uri) })
+                }
+            }
+            sort?.let { current ->
+                if (series.isNotEmpty()) {
+                    item(key = "sort", span = { GridItemSpan(maxLineSpan) }) {
+                        SortControl(current, onChoose = vm::setSort)
+                    }
                 }
             }
             if (series.isEmpty() && !scanning) {
@@ -189,41 +210,92 @@ fun LibraryScreen(
             items(series, key = { it.uri }) { tile ->
                 SeriesTile(tile, vm, onClick = { openTile(tile) })
             }
-            item(key = "footer", span = { GridItemSpan(maxLineSpan) }) {
+        }
+    }
+}
+
+@Composable
+private fun ContinueCard(target: ContinueTarget, vm: LibraryViewModel, onClick: () -> Unit) {
+    Card(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth().testTag("library-continue"),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+    ) {
+        Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            target.cover?.let { cover ->
+                CoverImage(cover, vm, Modifier.width(56.dp).testTag("library-continue-cover"), contentDescription = null)
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(stringResource(R.string.library_continue_heading), style = MaterialTheme.typography.labelLarge)
                 Text(
-                    text = stringResource(R.string.engine_version_footer, engineVersion()),
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag("engine-version"),
-                    style = MaterialTheme.typography.bodySmall,
-                    textAlign = TextAlign.Center,
+                    text = target.seriesTitle?.let { stringResource(R.string.library_continue_title, it, target.title) }
+                        ?: target.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = target.pageCount?.let { stringResource(R.string.library_continue_page, target.page + 1, it) }
+                        ?: stringResource(R.string.library_continue_page_only, target.page + 1),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                target.pageCount?.takeIf { it > 0 }?.let { count ->
+                    // Decorative: the page line above already says where the position is.
+                    val fill = ((target.page + 1).toFloat() / count).coerceIn(0f, 1f)
+                    LinearProgressIndicator(
+                        progress = { fill },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 6.dp)
+                            .clearAndSetSemantics { testTag = "library-continue-progress" },
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** "Sort: <current> v" with a menu of the two orders; the current one carries a check mark. */
+@Composable
+private fun SortControl(current: LibrarySort, onChoose: (LibrarySort) -> Unit) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    Box(Modifier.fillMaxWidth()) {
+        TextButton(
+            onClick = { open = true },
+            modifier = Modifier.heightIn(min = 48.dp).testTag("library-sort"),
+        ) {
+            Text(stringResource(R.string.library_sort_label, stringResource(sortLabel(current))))
+            Icon(AppIcons.ArrowDropDown, contentDescription = null)
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            for (choice in LibrarySort.entries) {
+                val isCurrent = choice == current
+                DropdownMenuItem(
+                    text = { Text(stringResource(sortLabel(choice))) },
+                    leadingIcon = {
+                        if (isCurrent) {
+                            Icon(AppIcons.Check, contentDescription = null)
+                        } else {
+                            Spacer(Modifier.size(24.dp))
+                        }
+                    },
+                    onClick = {
+                        onChoose(choice)
+                        open = false
+                    },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .semantics { selected = isCurrent }
+                        .testTag(if (choice == LibrarySort.Recent) "library-sort-recent" else "library-sort-name"),
                 )
             }
         }
     }
 }
 
-@Composable
-private fun ContinueCard(target: ContinueTarget, onClick: () -> Unit) {
-    Card(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth().testTag("library-continue"),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
-    ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(stringResource(R.string.library_continue_heading), style = MaterialTheme.typography.labelLarge)
-            Text(
-                text = target.seriesTitle?.let { stringResource(R.string.library_continue_title, it, target.title) }
-                    ?: target.title,
-                style = MaterialTheme.typography.titleMedium,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = target.pageCount?.let { stringResource(R.string.library_continue_page, target.page + 1, it) }
-                    ?: stringResource(R.string.library_continue_page_only, target.page + 1),
-                style = MaterialTheme.typography.bodyMedium,
-            )
-        }
-    }
+private fun sortLabel(sort: LibrarySort): Int = when (sort) {
+    LibrarySort.Recent -> R.string.library_sort_recent
+    LibrarySort.Name -> R.string.library_sort_name
 }
 
 @Composable
@@ -244,15 +316,34 @@ private fun EmptyLibrary(onPickFolder: () -> Unit) {
     }
 }
 
+/** The gap above a tile's progress bar plus the bar itself ([LinearProgressIndicator]'s 4 dp track). */
+private val TileProgressSpace = 8.dp
+
 @Composable
 private fun SeriesTile(series: SeriesSummary, vm: LibraryViewModel, onClick: () -> Unit) {
     Card(onClick = onClick, modifier = Modifier.fillMaxWidth().testTag("series-${series.title}")) {
         // Only the cover and title dim when the folder is gone; the "Unavailable" label stays at full contrast.
         val dim = Modifier.alpha(if (series.rootAvailable) 1f else 0.5f)
         Column(Modifier.padding(8.dp)) {
-            Box(dim) {
-                CoverImage(series, vm, modifier = Modifier.fillMaxWidth())
-                ReadMarker(series, Modifier.align(Alignment.BottomEnd).padding(4.dp))
+            Column(dim) {
+                Box {
+                    CoverImage(series, vm, modifier = Modifier.fillMaxWidth())
+                    ReadMarker(series, Modifier.align(Alignment.BottomEnd).padding(4.dp))
+                }
+                // Decorative: the read marker already carries the state for TalkBack.
+                // The bar's space (4 dp gap + 4 dp bar) is always reserved, so tiles in a row stay
+                // the same height whether or not they have been read.
+                Box(Modifier.fillMaxWidth().height(TileProgressSpace)) {
+                    tileProgress(series)?.let { fill ->
+                        LinearProgressIndicator(
+                            progress = { fill },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp)
+                                .clearAndSetSemantics { testTag = "series-progress-${series.title}" },
+                        )
+                    }
+                }
             }
             Text(
                 text = series.title,

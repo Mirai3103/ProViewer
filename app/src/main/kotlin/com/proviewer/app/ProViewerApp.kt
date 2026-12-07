@@ -3,6 +3,7 @@ package com.proviewer.app
 import android.app.Application
 import androidx.room.Room
 import com.proviewer.app.library.FolderAccess
+import com.proviewer.app.library.LibrarySortStore
 import com.proviewer.app.library.cover.CoverStore
 import com.proviewer.app.library.db.LibraryDb
 import com.proviewer.app.library.scan.LibraryScanner
@@ -68,8 +69,8 @@ class ProViewerApp : Application() {
     }
 
     /**
-     * Held by every read-modify-write of the global settings row, which three stores write (the
-     * reading defaults, the display settings and the reader controls).
+     * Held by every read-modify-write of the global settings row, which four stores write (the
+     * reading defaults, the display settings, the reader controls and the library sort).
      */
     private val globalSettingsLock = Mutex()
 
@@ -89,6 +90,11 @@ class ProViewerApp : Application() {
     /** Tap-zone preset, menu button and first-open hint flag; shares the global row (and its lock) too. */
     val readerControls: ReaderControlsStore by lazy {
         ReaderControlsStore(appScope, libraryDb.settingsDao(), settingsIo, globalSettingsLock)
+    }
+
+    /** The library sort order; shares the global row (and its lock) too. */
+    val librarySort: LibrarySortStore by lazy {
+        LibrarySortStore(appScope, libraryDb.settingsDao(), settingsIo, globalSettingsLock)
     }
 
     /** Writes any pending reading position now; called when the app goes to the background. */

@@ -3,6 +3,7 @@ package com.proviewer.app.library
 import com.proviewer.app.library.db.ChapterEntity
 import com.proviewer.app.library.db.ChapterRow
 import com.proviewer.app.library.db.ProgressEntity
+import com.proviewer.app.library.db.SeriesSummary
 
 /**
  * Where "Continue reading" (or a series' primary button) opens: the chapter [uri] at [page].
@@ -16,6 +17,8 @@ data class ContinueTarget(
     val page: Int,
     val pageCount: Int?,
     val isStart: Boolean = false,
+    /** The target's series (a standalone book included) for the cover; null for a loose file. */
+    val cover: SeriesSummary? = null,
 )
 
 /**

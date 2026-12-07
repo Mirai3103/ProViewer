@@ -31,6 +31,8 @@ internal object AppIcons {
 
     val Check: ImageVector = icon("Check", "M9,16.17L4.83,12l-1.42,1.41L9,19 21,7l-1.41,-1.41z")
 
+    val ArrowDropDown: ImageVector = icon("ArrowDropDown", "M7,10l5,5 5,-5z")
+
     private fun icon(name: String, path: String, autoMirror: Boolean = false): ImageVector =
         ImageVector.Builder(
             name = name,

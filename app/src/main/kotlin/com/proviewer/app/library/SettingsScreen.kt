@@ -6,19 +6,17 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -26,9 +24,11 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -39,6 +39,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.proviewer.app.R
@@ -52,15 +54,21 @@ import com.proviewer.app.reader.SplitChoice
 import com.proviewer.app.reader.TapZoneDiagram
 import com.proviewer.app.reader.TapZones
 
+/** The About section's content: the app's version name and the Rust core's version. */
+data class AboutInfo(val appVersion: String, val coreVersion: String)
+
 /**
- * Settings, Folders section: the granted roots with a Remove action (behind a confirmation
+ * Settings, under a top app bar with a back button (`settings-back`) and the title as a heading.
+ * Folders section: the granted roots with a Remove action (behind a confirmation
  * dialog), an Add-folder button and, in bench-enabled builds ([onBenchmark] non-null), the
  * Benchmark entry. The Reading defaults section edits the global [defaults] (layout, direction,
  * fit and split) through [onDefaultsChange]; it is hidden while [defaults] is still loading. The
  * Reader controls section edits the global [controls] (tap-zone preset, menu button) through
  * [onControlsChange]; it is left out when [controls] is null (the default, for hosts without
- * reader controls: the app always passes the stored value).
+ * reader controls: the app always passes the stored value). The About section (app and core
+ * versions) closes the list and is left out when [about] is null.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     roots: List<RootEntity>,
@@ -74,23 +82,35 @@ fun SettingsScreen(
     onDefaultsChange: (ReadingSettings) -> Unit = {},
     controls: ReaderControls? = null,
     onControlsChange: (ReaderControls) -> Unit = {},
+    about: AboutInfo? = null,
 ) {
     // The root awaiting confirmation, by tree URI so it survives rotation.
     var pendingRemoveUri by rememberSaveable { mutableStateOf<String?>(null) }
     val pendingRemove = roots.firstOrNull { it.treeUri == pendingRemoveUri }
 
-    Column(modifier = modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 8.dp)) {
-            IconButton(onClick = onBack, modifier = Modifier.testTag("settings-back")) {
-                Icon(
-                    AppIcons.BackArrow,
-                    contentDescription = stringResource(R.string.settings_back),
-                )
-            }
-            Text(stringResource(R.string.settings_title), style = MaterialTheme.typography.titleLarge)
-        }
+    Scaffold(
+        modifier = modifier.fillMaxSize(),
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        stringResource(R.string.settings_title),
+                        modifier = Modifier.semantics { heading() },
+                    )
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack, modifier = Modifier.testTag("settings-back")) {
+                        Icon(
+                            AppIcons.BackArrow,
+                            contentDescription = stringResource(R.string.settings_back),
+                        )
+                    }
+                },
+            )
+        },
+    ) { padding ->
         LazyColumn(
-            modifier = Modifier.weight(1f).fillMaxWidth().testTag("settings-list"),
+            modifier = Modifier.padding(padding).fillMaxSize().testTag("settings-list"),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
@@ -182,6 +202,28 @@ fun SettingsScreen(
                         modifier = Modifier.padding(top = 16.dp).heightIn(min = 48.dp).testTag("settings-benchmark"),
                     ) {
                         Text(stringResource(R.string.benchmark))
+                    }
+                }
+            }
+            if (about != null) {
+                item {
+                    Column(Modifier.fillMaxWidth().testTag("settings-about")) {
+                        Text(
+                            stringResource(R.string.settings_about),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(top = 16.dp, bottom = 8.dp),
+                        )
+                        Text(
+                            stringResource(R.string.about_app_version, about.appVersion),
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.testTag("about-app-version"),
+                        )
+                        Text(
+                            stringResource(R.string.about_core_version, about.coreVersion),
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.testTag("about-core-version"),
+                        )
                     }
                 }
             }

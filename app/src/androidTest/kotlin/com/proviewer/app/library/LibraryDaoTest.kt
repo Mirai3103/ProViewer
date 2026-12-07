@@ -105,6 +105,52 @@ class LibraryDaoTest {
     }
 
     @Test
+    fun summary_last_read_ignores_marked_only() = runTest {
+        db.libraryDao().upsertRoot(root())
+        db.libraryDao().applyBatch(
+            series = listOf(series("a"), series("b"), series("c")),
+            chapters = listOf(
+                chapter("a0", "a", 0), chapter("a1", "a", 1),
+                chapter("b0", "b", 0), chapter("c0", "c", 0),
+            ),
+        )
+        db.progressDao().upsert(progress("a0", updatedAt = 300L))
+        db.progressDao().upsert(progress("a1", updatedAt = 500L))
+        db.progressDao().setRead("b0", true)
+
+        val summaries = db.libraryDao().seriesSummaries().first().associateBy { it.uri }
+        assertEquals(500L, summaries.getValue("a").lastReadAt)
+        assertNull(summaries.getValue("b").lastReadAt)
+        assertNull(summaries.getValue("c").lastReadAt)
+        assertNull(db.libraryDao().series("b").first()!!.lastReadAt)
+        assertEquals(500L, db.libraryDao().series("a").first()!!.lastReadAt)
+    }
+
+    @Test
+    fun summary_first_chapter_progress() = runTest {
+        db.libraryDao().upsertRoot(root())
+        db.libraryDao().applyBatch(
+            series = listOf(series("x", standalone = true), series("y", standalone = true), series("z", standalone = true)),
+            chapters = listOf(
+                chapter("x0", "x", 0).copy(pageCount = 20),
+                chapter("y0", "y", 0).copy(pageCount = null),
+                chapter("z0", "z", 0).copy(pageCount = 8),
+            ),
+        )
+        db.progressDao().upsert(progress("x0", page = 4))
+        db.progressDao().upsert(progress("y0", page = 6).copy(pageCount = 30))
+
+        val summaries = db.libraryDao().seriesSummaries().first().associateBy { it.uri }
+        assertEquals(4, summaries.getValue("x").firstPage)
+        assertEquals(20, summaries.getValue("x").firstPageCount)
+        assertEquals(6, summaries.getValue("y").firstPage)
+        assertEquals(30, summaries.getValue("y").firstPageCount)
+        // No progress row: no page, but the chapter's own count is still reported.
+        assertNull(summaries.getValue("z").firstPage)
+        assertEquals(8, summaries.getValue("z").firstPageCount)
+    }
+
+    @Test
     fun root_available_flag_is_reflected_in_summaries() = runTest {
         seedTwoSeries()
         db.libraryDao().setRootAvailable("root1", false)

@@ -7,18 +7,27 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.compose.ui.unit.height
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.proviewer.app.BuildConfig
 import com.proviewer.app.MainActivity
 import com.proviewer.app.ProViewerApp
+import com.proviewer.app.R
 import com.proviewer.app.TestCbzProvider
 import com.proviewer.app.TestTree
 import com.proviewer.app.library.db.ChapterEntity
@@ -33,6 +42,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -40,6 +50,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import uniffi.proviewer_core.engineVersion
 
 /**
  * Library and series screens end to end against the debug fixture tree: natural order, opening a
@@ -56,6 +67,7 @@ class LibraryFlowTest {
     private val app get() = context.applicationContext as ProViewerApp
     private val dao get() = app.libraryDb.libraryDao()
     private val progressDao get() = app.libraryDb.progressDao()
+    private val settingsDao get() = app.libraryDb.settingsDao()
     private val rootUri get() = TestTree.treeUri("fixture").toString()
     private var scenario: ActivityScenario<MainActivity>? = null
 
@@ -73,6 +85,14 @@ class LibraryFlowTest {
     @After
     fun tearDown() {
         scenario?.close()
+        // The sort lives in the process-wide store: put it back, and let its write land before the tables are cleared.
+        if (app.librarySort.sort.value != LibrarySort.Recent) {
+            app.librarySort.update(LibrarySort.Recent)
+            val deadline = System.currentTimeMillis() + 10_000
+            while (runBlocking { settingsDao.globalOnce() }?.librarySort != LibrarySort.Recent && System.currentTimeMillis() < deadline) {
+                Thread.sleep(20)
+            }
+        }
         TestTree.reset()
         runBlocking { app.libraryDb.clearAllTables() }
     }
@@ -147,7 +167,46 @@ class LibraryFlowTest {
         // One row or several: reading order is by row, then by column.
         assertEquals(bounds, bounds.sortedWith(compareBy({ it.top }, { it.left })))
         composeRule.onNodeWithTag("series-marker-Alpha", useUnmergedTree = true).assertTextEquals("0/3")
-        composeRule.onNodeWithTag("engine-version").assertExists()
+        assertEquals(0, count("engine-version"))
+    }
+
+    /** True when [a]'s tile comes before [b]'s in reading order: a higher row, or the same row and further left. */
+    private fun tileBefore(a: String, b: String): Boolean {
+        val x = composeRule.onNodeWithTag("series-$a").getUnclippedBoundsInRoot()
+        val y = composeRule.onNodeWithTag("series-$b").getUnclippedBoundsInRoot()
+        return x.top < y.top || (x.top == y.top && x.left < y.left)
+    }
+
+    @Test
+    fun sort_control_switches_and_persists() {
+        // "Zed" has a reading position (updatedAt > 0), "Alpha" has none.
+        insertSeries("Zed")
+        runBlocking {
+            progressDao.upsertKeepingRead(
+                "${seriesUriOf("Zed")}/c1", "Chapter 1", 2, null, reachedEnd = false, updatedAt = 50L, pageCount = null,
+            )
+        }
+        launch()
+        waitForTag("series-Zed")
+        waitForTag("library-sort")
+        composeRule.onNodeWithTag("library-sort")
+            .assertTextEquals(context.getString(R.string.library_sort_label, context.getString(R.string.library_sort_recent)))
+        assertTrue(tileBefore("Zed", "Alpha"))
+
+        composeRule.onNodeWithTag("library-sort").performClick()
+        waitForTag("library-sort-name")
+        assertEquals(1, count("library-sort-recent"))
+        composeRule.onNodeWithTag("library-sort-name").performClick()
+        composeRule.waitUntil(30_000) { count("library-sort-name") == 0 }
+        composeRule.onNodeWithTag("library-sort")
+            .assertTextEquals(context.getString(R.string.library_sort_label, context.getString(R.string.library_sort_name)))
+        composeRule.waitUntil(10_000) { tileBefore("Alpha", "Zed") }
+        composeRule.waitUntil(10_000) { runBlocking { settingsDao.globalOnce() }?.librarySort == LibrarySort.Name }
+
+        scenario!!.recreate()
+        waitForTag("series-Alpha")
+        waitForTag("series-Zed")
+        assertTrue(tileBefore("Alpha", "Zed"))
     }
 
     @Test
@@ -156,6 +215,37 @@ class LibraryFlowTest {
         waitForTag("series-Alpha")
         composeRule.onNodeWithTag("series-marker-Alpha", useUnmergedTree = true)
             .assertContentDescriptionEquals("0 of 3 chapters read")
+    }
+
+    @Test
+    fun continue_card_shows_cover_and_progress() {
+        insertSeries("Zed")
+        runBlocking {
+            progressDao.upsertKeepingRead(
+                "${seriesUriOf("Zed")}/c1", "Chapter 1", 4, null, reachedEnd = false, updatedAt = 50L, pageCount = 20,
+            )
+        }
+        launch()
+        waitForTag("library-continue")
+        composeRule.onNodeWithTag("library-continue-cover", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithTag("library-continue-progress", useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun tile_progress_bar_shows_for_read_series() {
+        runBlocking {
+            val series = SeriesEntity(seriesUriOf("Duo"), rootUri, "Duo", false, null)
+            val chapters = listOf(1, 2).map {
+                ChapterEntity("${series.uri}/c$it", series.uri, "Chapter $it", it - 1, ChapterKind.Archive, 1L, 1L, null)
+            }
+            dao.applyBatch(listOf(series), chapters)
+            progressDao.setRead("${series.uri}/c1", true)
+        }
+        launch()
+        waitForTag("series-Duo")
+        composeRule.waitUntil(30_000) { count("series-progress-Duo", unmerged = true) > 0 }
+        waitForTag("series-Alpha")
+        assertEquals(0, count("series-progress-Alpha", unmerged = true))
     }
 
     @Test
@@ -175,11 +265,27 @@ class LibraryFlowTest {
     }
 
     @Test
-    fun engine_version_footer_is_the_last_grid_item() {
+    fun library_has_no_engine_version() {
+        insertSeries("Zed Last")
         launch()
         waitForTag("series-Strip")
-        composeRule.onNodeWithTag("library-grid").performScrollToNode(hasTestTag("engine-version"))
-        composeRule.onNodeWithTag("engine-version").assertIsDisplayed()
+        composeRule.onNodeWithTag("library-grid").performScrollToNode(hasTestTag("series-Zed Last"))
+        composeRule.onNodeWithTag("series-Zed Last").assertIsDisplayed()
+        assertEquals(0, count("engine-version"))
+    }
+
+    @Test
+    fun settings_title_is_heading_and_shows_about() {
+        launch()
+        waitForTag("library-overflow")
+        composeRule.onNodeWithTag("library-overflow").performClick()
+        waitForTag("library-settings")
+        composeRule.onNodeWithTag("library-settings").performClick()
+        waitForTag("settings-list")
+        composeRule.onNode(isHeading() and hasText(context.getString(R.string.settings_title))).assertExists()
+        composeRule.onNodeWithTag("settings-list").performScrollToNode(hasTestTag("about-core-version"))
+        composeRule.onNodeWithTag("about-core-version").assertTextContains(engineVersion(), substring = true)
+        composeRule.onNodeWithTag("about-app-version").assertTextContains(BuildConfig.VERSION_NAME, substring = true)
     }
 
     @Test
@@ -302,6 +408,60 @@ class LibraryFlowTest {
     }
 
     @Test
+    fun chapter_menu_button_marks_read() {
+        launch()
+        waitForTag("series-Alpha")
+        composeRule.onNodeWithTag("series-Alpha").performClick()
+        waitForTag("chapter-more-Chapter 1")
+        composeRule.onNodeWithTag("chapter-more-Chapter 1")
+            .assertContentDescriptionEquals(context.getString(R.string.chapter_more, "Chapter 1"))
+        composeRule.onNodeWithTag("chapter-more-Chapter 1").performClick()
+        waitForTag("chapter-mark-read")
+        composeRule.onNodeWithTag("chapter-mark-read").performClick()
+        composeRule.waitUntil(30_000) { count("chapter-read-Chapter 1", unmerged = true) > 0 }
+        val uri = chapterUri("Alpha", "Chapter 1")
+        assertTrue(runBlocking { progressDao.get(uri)!!.read })
+    }
+
+    @Test
+    fun chapter_menu_opens_at_its_button() {
+        launch()
+        waitForTag("series-Alpha")
+        composeRule.onNodeWithTag("series-Alpha").performClick()
+        waitForTag("chapter-more-Chapter 1")
+        val button = composeRule.onNodeWithTag("chapter-more-Chapter 1").fetchSemanticsNode()
+        composeRule.onNodeWithTag("chapter-more-Chapter 1").performClick()
+        waitForTag("chapter-mark-read")
+        // The menu hangs from the button at the row's end edge, not from the row's start edge
+        // (screen coordinates: the menu is a popup window of its own).
+        val item = composeRule.onNodeWithTag("chapter-mark-read").fetchSemanticsNode()
+        val itemRight = item.positionOnScreen.x + item.size.width
+        assertTrue("menu right edge $itemRight should reach the button at ${button.positionOnScreen.x}", itemRight >= button.positionOnScreen.x)
+    }
+
+    @Test
+    fun tiles_in_a_row_keep_the_same_height_with_or_without_a_bar() {
+        // "Duo" has one of two chapters read (a bar); "Alpha" has none (no bar); both sit in the first row.
+        runBlocking {
+            val series = SeriesEntity("synthetic://Duo", rootUri, "Duo", false, null)
+            val chapters = listOf(1, 2).map {
+                ChapterEntity("${series.uri}/c$it", series.uri, "Chapter $it", it - 1, ChapterKind.Archive, 1L, 1L, null)
+            }
+            dao.applyBatch(listOf(series), chapters)
+            progressDao.setRead("${series.uri}/c1", true)
+        }
+        launch()
+        waitForTag("series-Duo")
+        composeRule.waitUntil(30_000) { count("series-progress-Duo", unmerged = true) > 0 }
+        waitForTag("series-Alpha")
+        assertEquals(0, count("series-progress-Alpha", unmerged = true))
+        val duo = composeRule.onNodeWithTag("series-Duo").getUnclippedBoundsInRoot()
+        val alpha = composeRule.onNodeWithTag("series-Alpha").getUnclippedBoundsInRoot()
+        assertEquals(alpha.top, duo.top)
+        assertEquals(alpha.height, duo.height)
+    }
+
+    @Test
     fun back_preserves_grid_scroll() {
         runBlocking {
             val series = (1..40).map {
@@ -314,7 +474,7 @@ class LibraryFlowTest {
         }
         launch()
         waitForTag("series-Alpha")
-        composeRule.onNodeWithTag("library-grid").performScrollToNode(hasTestTag("engine-version"))
+        composeRule.onNodeWithTag("library-grid").performScrollToNode(hasTestTag("series-Zed 40"))
         composeRule.onNodeWithTag("series-Zed 40").assertIsDisplayed()
         composeRule.onNodeWithTag("series-Zed 40").performClick()
         waitForTag("series-continue")
@@ -322,6 +482,103 @@ class LibraryFlowTest {
         waitForTag("library-grid")
         composeRule.waitUntil(10_000) { count("series-Zed 40") > 0 }
         composeRule.onNodeWithTag("series-Zed 40").assertIsDisplayed()
+    }
+
+    @Test
+    fun series_push_animates() {
+        launch()
+        waitForTag("series-Alpha")
+        composeRule.mainClock.autoAdvance = false
+        try {
+            composeRule.onNodeWithTag("series-Alpha").performClick()
+            composeRule.mainClock.advanceTimeBy(100)
+            // Mid-transition both screens are composed.
+            assertEquals(1, count("library-grid"))
+            assertEquals(1, count("series-list"))
+        } finally {
+            composeRule.mainClock.autoAdvance = true
+        }
+        composeRule.waitUntil(30_000) { count("library-grid") == 0 }
+        waitForTag("series-list")
+    }
+
+    @Test
+    fun back_during_forward_transition() {
+        insertSeries(*(1..40).map { "Zed %02d".format(it) }.toTypedArray())
+        launch()
+        waitForTag("series-Alpha")
+        composeRule.onNodeWithTag("library-grid").performScrollToNode(hasTestTag("series-Zed 40"))
+        composeRule.onNodeWithTag("series-Zed 40").assertIsDisplayed()
+        composeRule.mainClock.autoAdvance = false
+        try {
+            composeRule.onNodeWithTag("series-Zed 40").performClick()
+            composeRule.mainClock.advanceTimeBy(50)
+            // The forward transition is still running: both screens are composed.
+            assertEquals(1, count("series-list"))
+            assertEquals(1, count("library-grid"))
+            back()
+        } finally {
+            composeRule.mainClock.autoAdvance = true
+        }
+        composeRule.waitForIdle()
+        waitForTag("library-grid")
+        composeRule.waitUntil(30_000) { count("series-list") == 0 }
+        composeRule.onNodeWithTag("series-Zed 40").assertIsDisplayed()
+        assertNotEquals(Lifecycle.State.DESTROYED, scenario!!.state)
+    }
+
+    @Test
+    fun leaving_the_reader_fades_without_the_opening_indicator() {
+        launch()
+        openChapter("Alpha", "Chapter 1")
+        composeRule.mainClock.autoAdvance = false
+        try {
+            back()
+            composeRule.mainClock.advanceTimeBy(50)
+            assertEquals(0, count("opening-indicator", unmerged = true))
+            // Still mid-fade: the series screen is composed under the fading reader.
+            assertEquals(1, count("series-list"))
+        } finally {
+            composeRule.mainClock.autoAdvance = true
+        }
+        waitForTag("chapter-Chapter 1")
+    }
+
+    /** The status and navigation bars (not `systemBars()`: its caption-bar part is never visible here). */
+    private fun systemBarsVisible(): Boolean {
+        val visible = arrayOfNulls<Boolean>(1)
+        scenario!!.onActivity {
+            val insets = ViewCompat.getRootWindowInsets(it.window.decorView)
+            visible[0] = insets?.isVisible(WindowInsetsCompat.Type.statusBars()) == true &&
+                insets.isVisible(WindowInsetsCompat.Type.navigationBars())
+        }
+        return visible[0] == true
+    }
+
+    @Test
+    fun leaving_the_reader_brings_the_system_bars_back_during_the_fade() {
+        launch()
+        waitForTag("series-Alpha")
+        assertTrue("the bars are visible in the library", systemBarsVisible())
+        openChapter("Alpha", "Chapter 1")
+        // Reading with the overlay hidden: the bars are hidden.
+        val hideDeadline = System.currentTimeMillis() + 10_000
+        while (systemBarsVisible() && System.currentTimeMillis() < hideDeadline) Thread.sleep(50)
+        assertFalse("the bars should be hidden while reading", systemBarsVisible())
+        composeRule.mainClock.autoAdvance = false
+        try {
+            back()
+            composeRule.mainClock.advanceTimeBy(50)
+            // Still mid-fade: the series screen is composed under the fading reader.
+            assertEquals(1, count("series-list"))
+            // The bars return as soon as the reader is no longer the live route, not after the fade.
+            val deadline = System.currentTimeMillis() + 5_000
+            while (!systemBarsVisible() && System.currentTimeMillis() < deadline) Thread.sleep(50)
+            assertTrue("the bars should be back while the reader fades out", systemBarsVisible())
+        } finally {
+            composeRule.mainClock.autoAdvance = true
+        }
+        waitForTag("chapter-Chapter 1")
     }
 
     // --- loose files and progress rows -------------------------------------------

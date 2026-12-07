@@ -5,6 +5,7 @@ import androidx.room.Database
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverter
 import androidx.room.TypeConverters
+import com.proviewer.app.library.LibrarySort
 import com.proviewer.app.library.scan.ChapterKind
 import com.proviewer.app.reader.Direction
 import com.proviewer.app.reader.FitMode
@@ -49,6 +50,12 @@ class LibraryConverters {
 
     @TypeConverter
     fun stringToTapZones(name: String?): TapZones? = name?.let(TapZones::valueOf)
+
+    @TypeConverter
+    fun librarySortToString(v: LibrarySort?): String? = v?.name
+
+    @TypeConverter
+    fun stringToLibrarySort(name: String?): LibrarySort? = name?.let(LibrarySort::valueOf)
 }
 
 @Database(
@@ -56,9 +63,9 @@ class LibraryConverters {
         RootEntity::class, SeriesEntity::class, ChapterEntity::class, ProgressEntity::class,
         ReadingSettingsEntity::class, GlobalSettingsEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = true,
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)],
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4)],
 )
 @TypeConverters(LibraryConverters::class)
 abstract class LibraryDb : RoomDatabase() {

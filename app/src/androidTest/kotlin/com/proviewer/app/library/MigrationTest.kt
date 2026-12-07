@@ -87,8 +87,33 @@ class MigrationTest {
         db.close()
     }
 
+    @Test
+    fun migrate_3_to_4_adds_library_sort() {
+        helper.createDatabase(TEST_DB_3_4, 3).apply {
+            execSQL(
+                "INSERT INTO global_settings (id, layout, direction, fit, split, followSystemBrightness, " +
+                    "brightness, warm, warmStrength, invert, grayscale, tapZones, menuButton, tapHintShown) " +
+                    "VALUES (0, 'Webtoon', 'Rtl', 'Width', 'Off', 0, 0.3, 1, 0.7, 1, 0, 'Kindle', 1, 1)",
+            )
+            close()
+        }
+
+        val db = helper.runMigrationsAndValidate(TEST_DB_3_4, 4, true)
+
+        db.query("SELECT librarySort, tapZones, menuButton, layout FROM global_settings WHERE id = 0").use { c ->
+            assertEquals(1, c.count)
+            assertTrue(c.moveToFirst())
+            assertEquals("Recent", c.getString(0))
+            assertEquals("Kindle", c.getString(1))
+            assertEquals(1, c.getInt(2))
+            assertEquals("Webtoon", c.getString(3))
+        }
+        db.close()
+    }
+
     private companion object {
         const val TEST_DB = "migration-test-1-2"
         const val TEST_DB_2_3 = "migration-test-2-3"
+        const val TEST_DB_3_4 = "migration-test-3-4"
     }
 }

@@ -6,6 +6,7 @@ import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import com.proviewer.app.library.LibrarySort
 import com.proviewer.app.library.scan.ChapterKind
 import com.proviewer.app.reader.Direction
 import com.proviewer.app.reader.FitMode
@@ -115,6 +116,7 @@ data class GlobalSettingsEntity(
     @ColumnInfo(defaultValue = "Default") val tapZones: TapZones = TapZones.Default,
     @ColumnInfo(defaultValue = "0") val menuButton: Boolean = false,
     @ColumnInfo(defaultValue = "0") val tapHintShown: Boolean = false,
+    @ColumnInfo(defaultValue = "Recent") val librarySort: LibrarySort = LibrarySort.Recent,
 )
 
 /** One library grid cell: a series with chapter / read counts, derived in a single query. */
@@ -127,6 +129,12 @@ data class SeriesSummary(
     val chapterCount: Int,
     val readCount: Int,
     val firstChapterUri: String?,
+    /** The latest reading position over the series' chapters (`updatedAt > 0`); null when none, so "marked read" never counts. */
+    val lastReadAt: Long? = null,
+    /** The progress page of the first chapter by ordinal; null without a progress row. */
+    val firstPage: Int? = null,
+    /** The first chapter's page count: the chapter's own, else the one the reader reported. */
+    val firstPageCount: Int? = null,
 )
 
 /** A chapter with its progress columns (all null when the chapter has no progress row). */

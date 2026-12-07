@@ -140,7 +140,13 @@ abstract class LibraryDao {
                 "(SELECT COUNT(*) FROM chapter c JOIN progress p ON p.uri = c.uri " +
                 "WHERE c.seriesUri = s.uri AND p.read = 1) AS readCount, " +
                 "(SELECT c.uri FROM chapter c WHERE c.seriesUri = s.uri ORDER BY c.ordinal LIMIT 1) " +
-                "AS firstChapterUri " +
+                "AS firstChapterUri, " +
+                "(SELECT MAX(p.updatedAt) FROM chapter c JOIN progress p ON p.uri = c.uri " +
+                "WHERE c.seriesUri = s.uri AND p.updatedAt > 0) AS lastReadAt, " +
+                "(SELECT p.page FROM chapter c LEFT JOIN progress p ON p.uri = c.uri " +
+                "WHERE c.seriesUri = s.uri ORDER BY c.ordinal LIMIT 1) AS firstPage, " +
+                "(SELECT COALESCE(c.pageCount, p.pageCount) FROM chapter c LEFT JOIN progress p ON p.uri = c.uri " +
+                "WHERE c.seriesUri = s.uri ORDER BY c.ordinal LIMIT 1) AS firstPageCount " +
                 "FROM series s JOIN root r ON r.treeUri = s.rootUri"
     }
 }

@@ -62,7 +62,7 @@ class FirstRunTest {
             composeRule.onAllNodesWithTagCount("first-run-pick") > 0
         }
         composeRule.onNodeWithText(context.getString(R.string.first_run_pick_folder)).assertIsDisplayed()
-        composeRule.onNodeWithTag("engine-version").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTagCount("engine-version"))
     }
 
     @Test
